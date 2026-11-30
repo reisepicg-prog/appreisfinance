@@ -2015,7 +2015,9 @@ export default function FinanceApp() {
     };
     const bankAccounts = cards.filter((card: any) => card.brand === 'Conta/Pix');
     const defaultBankAccountId = bankAccounts.find((card: any) => card.isDefaultAccount)?.id || '';
-    const myPixKey = String(cards.find((card: any) => card.isDefaultPix)?.pixKey || '').trim();
+    const defaultPixCard = cards.find((card: any) => card.isDefaultPix) || null;
+    const myPixKey = String(defaultPixCard?.pixKey || '').trim();
+    const myPixInstitution = String(defaultPixCard?.name || '').trim();
     const settlementMonthKey = (value: any) => {
       const date = parseLocalDate(value);
       if (isNaN(date.getTime())) return '';
@@ -2291,22 +2293,28 @@ export default function FinanceApp() {
         groups[dueDate].push(item);
         return groups;
       }, {});
-      let text = `Olá, aqui é o resumo das suas contas comigo:\n\n`;
+      const recipientName = String(name || '').trim();
+      const greetingName = recipientName && recipientName !== 'Eu' ? ` ${recipientName}` : '';
+      let text = `👋 Olá${greetingName}! Aqui está o resumo das suas contas comigo:\n\n`;
       (Object.entries(itemsByDueDate) as [string, any[]][])
         .sort(([dateA], [dateB]) => parseLocalDate(dateA).getTime() - parseLocalDate(dateB).getTime())
         .forEach(([dueDate, dueItems]) => {
           const dueTotal = dueItems.reduce((sum: number, item: any) => sum + (parseFloat(item.amount) || 0), 0);
-          const itemSummary = dueItems.map((item: any) => `${item.desc}: R$ ${formatBRL(item.amount)}`).join(' | ');
-          text += `*Venc: ${formatLocalDate(dueDate)} - Total: R$ ${formatBRL(dueTotal)}*\n`;
-          text += `-- ${itemSummary}\n\n`;
+          const itemSummary = dueItems.map((item: any) => `• ${item.desc}: R$ ${formatBRL(item.amount)}`).join('\n');
+          text += `📅 *Dia: ${formatLocalDate(dueDate)} - Total: R$ ${formatBRL(dueTotal)}*\n`;
+          text += `${itemSummary}\n\n`;
         });
-      text += `*Total a pagar: R$ ${formatBRL(total)}*`;
+      text += `💰 *Total a pagar: R$ ${formatBRL(total)}*`;
 
       if (myPixKey) {
-         text += `\n\n*Minha chave Pix:* ${myPixKey}`;
+         text += `\n\n📌 Chave PIX: ${myPixKey}`;
+         if (myPixInstitution) text += `\n${myPixInstitution}`;
       }
+      text += `\n\n💢 Favor encaminhar comprovante após o pagamento.\nObrigada, Deus abençoe 🫶🏽`;
 
-      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+      const whatsappUrl = new URL('https://api.whatsapp.com/send');
+      whatsappUrl.searchParams.set('text', text);
+      window.open(whatsappUrl.toString(), '_blank', 'noopener,noreferrer');
     };
 
     const openQrCode = (name: string, items: any[]) => {
@@ -3684,6 +3692,7 @@ export default function FinanceApp() {
 
   const History = () => {
     const [historyView, setHistoryView] = useState('invoices');
+    const [invoiceSortDirection, setInvoiceSortDirection] = useState<'asc' | 'desc'>('asc');
     const [managerFilters, setManagerFilters] = useState({ dateMode: 'invoice', dateGranularity: 'month', month: 'all', exactDate: '', type: 'all', status: 'all', methodId: 'all', category: 'all', person: 'all', search: '' });
     const [expandedManagerGroups, setExpandedManagerGroups] = useState<string[]>([]);
     const [editingTx, setEditingTx] = useState<any>(null);
@@ -3814,13 +3823,17 @@ export default function FinanceApp() {
 
     const invoicesArray = Object.values(groupedInvoices)
       .filter((invoice: any) => !filtersHist.unpaidOnly || !invoice.isFullyPaid)
-      .sort((a: any, b: any) => String(a.monthYear).localeCompare(String(b.monthYear)));
+      .sort((a: any, b: any) => {
+         const comparison = String(a.monthYear).localeCompare(String(b.monthYear));
+         return invoiceSortDirection === 'asc' ? comparison : -comparison;
+       });
     
     invoicesArray.forEach((inv: any) => {
         inv.transactions.sort((a: any, b: any) => {
            const dateA = parseLocalDate(a.purchaseDate || a.date).getTime();
            const dateB = parseLocalDate(b.purchaseDate || b.date).getTime();
-           return (dateA || 0) - (dateB || 0);
+           const comparison = (dateA || 0) - (dateB || 0);
+           return invoiceSortDirection === 'asc' ? comparison : -comparison;
         });
     });
 
@@ -4441,8 +4454,9 @@ export default function FinanceApp() {
     return (
       <div className="animate-fadeIn pb-8">
         {historySubnav}
-        <div className="flex justify-between items-center mb-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">Faturas e Lançamentos</h2>
+          <button type="button" onClick={() => setInvoiceSortDirection(direction => direction === 'asc' ? 'desc' : 'asc')} className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">{invoiceSortDirection === 'asc' ? <Icons.ChevronUp size={15} /> : <Icons.ChevronDown size={15} />}<span>{invoiceSortDirection === 'asc' ? 'Mais antigas' : 'Mais recentes'}</span></button>
           <button type="button" onClick={() => setFiltersExpanded(open => !open)} aria-expanded={filtersExpanded} className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"><Icons.Filter size={14} /> Filtros</button>
           {(filtersHistDraft.month !== 'all' || filtersHistDraft.exactDate !== '' || filtersHistDraft.dateBasis !== 'invoice' || filtersHistDraft.dateMode !== 'month' || filtersHistDraft.type !== 'all' || filtersHistDraft.person !== 'all' || filtersHistDraft.methodId !== 'all' || !filtersHistDraft.unpaidOnly || filtersHistDraft.description !== '' || filtersHist.month !== 'all' || filtersHist.exactDate !== '' || filtersHist.dateBasis !== 'invoice' || filtersHist.dateMode !== 'month' || filtersHist.type !== 'all' || filtersHist.person !== 'all' || filtersHist.methodId !== 'all' || !filtersHist.unpaidOnly || filtersHist.description !== '') && (
             <button onClick={() => { const reset = { dateBasis: 'invoice', dateMode: 'month', month: 'all', exactDate: '', type: 'all', person: 'all', methodId: 'all', unpaidOnly: true, description: '' }; setFiltersHist(reset); setFiltersHistDraft(reset); }} className="text-xs text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 px-3 py-1.5 rounded-lg font-medium transition-colors">Limpar Filtros</button>
