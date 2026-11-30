@@ -2293,20 +2293,20 @@ export default function FinanceApp() {
         groups[dueDate].push(item);
         return groups;
       }, {});
-      let text = `Olá, aqui é o resumo das suas contas comigo:\n\n`;
+      let text = `👋 Olá! Aqui está o resumo das suas contas comigo:\n\n`;
       (Object.entries(itemsByDueDate) as [string, any[]][])
         .sort(([dateA], [dateB]) => parseLocalDate(dateA).getTime() - parseLocalDate(dateB).getTime())
         .forEach(([dueDate, dueItems]) => {
           const dueTotal = dueItems.reduce((sum: number, item: any) => sum + (parseFloat(item.amount) || 0), 0);
-          const itemSummary = dueItems.map((item: any) => `${item.desc}: R$ ${formatBRL(item.amount)}`).join(' | ');
-          text += `*Dia: ${formatLocalDate(dueDate)} - Total: R$ ${formatBRL(dueTotal)}*\n`;
-          text += `-- ${itemSummary}\n\n`;
+          const itemSummary = dueItems.map((item: any) => `• ${item.desc}: R$ ${formatBRL(item.amount)}`).join('\n');
+          text += `📅 *Dia: ${formatLocalDate(dueDate)} - Total: R$ ${formatBRL(dueTotal)}*\n`;
+          text += `${itemSummary}\n\n`;
         });
-      text += `*Total a pagar: R$ ${formatBRL(total)}*`;
+      text += `💰 *Total a pagar: R$ ${formatBRL(total)}*`;
 
       if (myPixKey) {
          text += `\n\n📌 Chave PIX: ${myPixKey}`;
-         if (myPixInstitution) text += `\n🏦 Instituição: ${myPixInstitution}`;
+         if (myPixInstitution) text += `\n${myPixInstitution}`;
       }
       text += `\n\n💢 Favor encaminhar comprovante após o pagamento.\nObrigada, Deus abençoe 🫶🏽`;
 
