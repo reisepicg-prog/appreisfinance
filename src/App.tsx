@@ -2310,7 +2310,9 @@ export default function FinanceApp() {
       }
       text += `\n\n💢 Favor encaminhar comprovante após o pagamento.\nObrigada, Deus abençoe 🫶🏽`;
 
-      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+      const whatsappUrl = new URL('https://wa.me/');
+      whatsappUrl.searchParams.set('text', text);
+      window.open(whatsappUrl.toString(), '_blank', 'noopener,noreferrer');
     };
 
     const openQrCode = (name: string, items: any[]) => {
