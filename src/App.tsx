@@ -2293,7 +2293,9 @@ export default function FinanceApp() {
         groups[dueDate].push(item);
         return groups;
       }, {});
-      let text = `👋 Olá! Aqui está o resumo das suas contas comigo:\n\n`;
+      const recipientName = String(name || '').trim();
+      const greetingName = recipientName && recipientName !== 'Eu' ? ` ${recipientName}` : '';
+      let text = `👋 Olá${greetingName}! Aqui está o resumo das suas contas comigo:\n\n`;
       (Object.entries(itemsByDueDate) as [string, any[]][])
         .sort(([dateA], [dateB]) => parseLocalDate(dateA).getTime() - parseLocalDate(dateB).getTime())
         .forEach(([dueDate, dueItems]) => {
