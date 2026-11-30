@@ -2310,7 +2310,7 @@ export default function FinanceApp() {
       }
       text += `\n\n💢 Favor encaminhar comprovante após o pagamento.\nObrigada, Deus abençoe 🫶🏽`;
 
-      const whatsappUrl = new URL('https://wa.me/');
+      const whatsappUrl = new URL('https://api.whatsapp.com/send');
       whatsappUrl.searchParams.set('text', text);
       window.open(whatsappUrl.toString(), '_blank', 'noopener,noreferrer');
     };
