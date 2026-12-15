@@ -637,7 +637,6 @@ export default function FinanceApp() {
 
     const [viewMode, setViewMode] = useState('month'); 
     const [selectedMonth, setSelectedMonth] = useState(currentMonthStr);
-    const [analyticsMonth, setAnalyticsMonth] = useState(currentMonthStr);
     const [calendarYear, setCalendarYear] = useState(() => Number(currentMonthStr.slice(0, 4)) || new Date().getFullYear());
     const [isCalendarOpen, setIsCalendarOpen] = useState(false);
     const selectedMonthLabel = new Date(`${selectedMonth}-01T12:00:00`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
@@ -703,7 +702,7 @@ export default function FinanceApp() {
       })
     ];
     const totalReceivables = receivableItems.reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
-    const analyticsTransactions = (transactions || []).filter(tx => String(tx?.date || '').startsWith(analyticsMonth));
+    const analyticsTransactions = (transactions || []).filter(tx => String(tx?.date || '').startsWith(selectedMonth));
     const analyticsExpenses = analyticsTransactions.filter(tx => tx?.type !== 'income' && !tx?.isCardPaymentEntry);
     const analyticsIncomes = analyticsTransactions.filter(tx => tx?.type === 'income');
     const createBreakdown = (entries: any[], getLabel: (entry: any) => string, getAmount: (entry: any) => number) => {
@@ -744,7 +743,7 @@ export default function FinanceApp() {
     });
     const incomeAccountItems = Object.entries(incomeAccountTotals).map(([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount);
 
-    const [analyticsYear, analyticsMonthNumber] = analyticsMonth.split('-').map(Number);
+    const [analyticsYear, analyticsMonthNumber] = selectedMonth.split('-').map(Number);
     const monthlyBalanceItems = Array.from({ length: 3 }, (_, index) => {
       const date = new Date(analyticsYear, analyticsMonthNumber + index - 3, 1, 12);
       const key = date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0');
@@ -763,9 +762,9 @@ export default function FinanceApp() {
     const maxBalanceAmount = Math.max(0, ...monthlyBalanceItems.flatMap(month => [month.income, month.expenses]));
     const shiftAnalyticsMonth = (offset: number) => {
       const date = new Date(analyticsYear, analyticsMonthNumber - 1 + offset, 1, 12);
-      setAnalyticsMonth(date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0'));
+      setSelectedMonth(date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0'));
     };
-    const analyticsMonthLabel = new Date(analyticsMonth + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+    const analyticsMonthLabel = new Date(selectedMonth + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
     const renderPieChart = (title: string, items: Array<{ label: string; amount: number }>) => {
       const total = items.reduce((sum, item) => sum + item.amount, 0);
       const colors = ['#2563eb', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#64748b'];
@@ -927,7 +926,7 @@ export default function FinanceApp() {
           <div className="flex items-center gap-3">
             <button type="button" onClick={() => shiftAnalyticsMonth(-1)} aria-label="Mês anterior" className="rounded-lg bg-gray-100 px-2.5 py-1 text-lg text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600">‹</button>
             <span className="min-w-36 text-center text-xs font-bold uppercase text-gray-700 dark:text-gray-200">{analyticsMonthLabel}</span>
-            <button type="button" onClick={() => shiftAnalyticsMonth(1)} disabled={analyticsMonth >= currentMonthStr} aria-label="Próximo mês" className="rounded-lg bg-gray-100 px-2.5 py-1 text-lg text-gray-700 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600">›</button>
+            <button type="button" onClick={() => shiftAnalyticsMonth(1)} disabled={selectedMonth >= currentMonthStr} aria-label="Próximo mês" className="rounded-lg bg-gray-100 px-2.5 py-1 text-lg text-gray-700 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600">›</button>
           </div>
         </div>
 
@@ -951,7 +950,7 @@ export default function FinanceApp() {
             <span className="flex items-center gap-2 text-gray-600 dark:text-gray-300"><span className="h-2.5 w-2.5 rounded-sm bg-rose-500" />Despesas</span>
             <div className="ml-auto flex items-center gap-2">
               <button type="button" onClick={() => shiftAnalyticsMonth(-1)} aria-label="Janela de três meses anterior" className="rounded-lg bg-gray-100 px-2 py-0.5 text-lg text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600">‹</button>
-              <button type="button" onClick={() => shiftAnalyticsMonth(1)} disabled={analyticsMonth >= currentMonthStr} aria-label="Janela de três meses seguinte" className="rounded-lg bg-gray-100 px-2 py-0.5 text-lg text-gray-700 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600">›</button>
+              <button type="button" onClick={() => shiftAnalyticsMonth(1)} disabled={selectedMonth >= currentMonthStr} aria-label="Janela de três meses seguinte" className="rounded-lg bg-gray-100 px-2 py-0.5 text-lg text-gray-700 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600">›</button>
             </div>
           </div>
           <div className="grid grid-cols-3 gap-2 border-b border-gray-100 pb-4 dark:border-gray-700">
