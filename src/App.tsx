@@ -4263,7 +4263,7 @@ export default function FinanceApp() {
     };
 
     useEffect(() => {
-      if (!editingTx || !editSaleAutoSplit || editingTx.type !== 'income' || !isSalesCategory(categories.find((item: any) => item.type === 'income' && item.name === editForm.category) || editForm.category) || !editSaleBuyers.length) return;
+      if (!editingTx || !editSaleAutoSplit || editingTx.type !== 'income' || !isSalesCategory(categories.find((item: any) => item.type === 'income' && !item.parentCategoryId && item.name === editForm.category) || editForm.category) || !editSaleBuyers.length) return;
       const totalCents = Math.round((parseCurrencyToNumber(editForm.totalAmount, currencyMaskEnabled) || 0) * 100);
       const baseCents = Math.floor(totalCents / editSaleBuyers.length);
       const remainingCents = totalCents - baseCents * editSaleBuyers.length;
@@ -4301,7 +4301,7 @@ export default function FinanceApp() {
           })
         : [];
       const splitTotal = cleanedSplits.reduce((sum: number, split: any) => sum + split.amount, 0);
-      const selectedEditCategory = categories.find((item: any) => item.type === editingTx.type && item.name === editForm.category);
+      const selectedEditCategory = categories.find((item: any) => item.type === editingTx.type && !item.parentCategoryId && item.name === editForm.category);
       const isSaleIncome = editingTx.type === 'income' && isSalesCategory(selectedEditCategory || (editingTx.categorySystemKey === 'sales' && editForm.category === editingTx.category ? editingTx : editForm.category));
       const cleanedBuyers = isSaleIncome
         ? editSaleBuyers.filter((buyer: any) => String(buyer.name || '').trim()).map((buyer: any) => ({
