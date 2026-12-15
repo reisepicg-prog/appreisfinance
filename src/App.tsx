@@ -24,7 +24,7 @@ const DEFAULT_CATEGORIES = [
 ];
 
 const normalizeCategoryName = (value: string) => String(value || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
-const isSalesCategory = (category: any) => Boolean(category?.systemKey === 'sales' || category?.categorySystemKey === 'sales' || category?.id === 'income_sales' || category?.categoryId === 'income_sales' || category === 'Vendas');
+const isSalesCategory = (category: any) => Boolean(category?.systemKey === 'sales' || category?.categorySystemKey === 'sales' || category?.id === 'income_sales' || category?.categoryId === 'income_sales' || (!category?.categoryId && category?.category === 'Vendas') || category === 'Vendas');
 
 // --- Auto-Injeção do Tailwind CSS e Configuração do Modo Escuro ---
 if (typeof document !== 'undefined' && !document.getElementById('tailwind-script')) {
@@ -598,7 +598,8 @@ export default function FinanceApp() {
   };
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) { setCategories([]); return; }
+    setCategories([]);
 
     const txQuery = query(collection(db, 'users', user.uid, 'transactions'));
     const unsubscribeTxs = onSnapshot(txQuery, (snapshot) => {
