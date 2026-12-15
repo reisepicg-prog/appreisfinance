@@ -681,6 +681,8 @@ export default function FinanceApp() {
 
   const Dashboard = () => {
     const [detailType, setDetailType] = useState<string | null>(null);
+    const [pieDetail, setPieDetail] = useState<any>(null);
+    const [pieDetailPinned, setPieDetailPinned] = useState(false);
     const availableMonths = Array.from(new Set((transactions || []).map(tx => {
         const d = parseLocalDate(tx?.date);
         if (isNaN(d.getTime())) return '';
@@ -766,8 +768,29 @@ export default function FinanceApp() {
       }, {});
       return (Object.entries(totals) as [string, number][]).map(([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount);
     };
-    const expenseCategoryItems = createBreakdown(analyticsExpenses, tx => tx.category || 'Sem categoria', tx => parseFloat(tx.myAmount) || 0);
-    const incomeCategoryItems = createBreakdown(analyticsIncomes, tx => tx.category || 'Sem categoria', tx => parseFloat(tx.totalAmount) || 0);
+    const createCategoryBreakdown = (entries: any[], getAmount: (entry: any) => number) => {
+      const groups: Record<string, { label: string; amount: number; children: Record<string, number> }> = {};
+      entries.forEach((tx: any) => {
+        const parentLabel = String(tx.parentCategory || tx.category || '').trim() || 'Sem categoria';
+        const parentId = tx.parentCategoryId || tx.categoryId || categories.find((item: any) => !item.parentCategoryId && item.name === parentLabel)?.id || '';
+        const hasChildren = Boolean(parentId && categories.some((item: any) => item.parentCategoryId === parentId));
+        const childLabel = tx.parentCategoryId && tx.categoryId !== tx.parentCategoryId
+          ? String(tx.category || tx.subcategory || '').trim()
+          : (hasChildren ? 'Sem subcategoria' : '');
+        const amount = getAmount(tx);
+        if (amount <= 0) return;
+        if (!groups[parentLabel]) groups[parentLabel] = { label: parentLabel, amount: 0, children: {} };
+        groups[parentLabel].amount += amount;
+        if (childLabel) groups[parentLabel].children[childLabel] = (groups[parentLabel].children[childLabel] || 0) + amount;
+      });
+      return Object.values(groups).map(group => ({
+        label: group.label,
+        amount: group.amount,
+        children: Object.entries(group.children).map(([label, amount]) => ({ label, amount })).sort((a, b) => b.amount - a.amount)
+      })).sort((a, b) => b.amount - a.amount);
+    };
+    const expenseCategoryItems = createCategoryBreakdown(analyticsExpenses, tx => parseFloat(tx.myAmount) || 0);
+    const incomeCategoryItems = createCategoryBreakdown(analyticsIncomes, tx => parseFloat(tx.totalAmount) || 0);
     const expenseAccountItems = createBreakdown(analyticsExpenses, tx => {
       const account = cards.find((card: any) => card.id === tx.methodId);
       return account?.name || tx.method || 'Pix / Débito / Dinheiro';
@@ -817,7 +840,14 @@ export default function FinanceApp() {
       setSelectedMonth(date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0'));
     };
     const analyticsMonthLabel = new Date(selectedMonth + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
-    const renderPieChart = (title: string, items: Array<{ label: string; amount: number }>) => {
+    const togglePieDetail = (title: string, label: string) => {
+      if (pieDetailPinned && pieDetail?.title === title && pieDetail?.label === label) {
+        setPieDetail(null); setPieDetailPinned(false);
+      } else {
+        setPieDetail({ title, label }); setPieDetailPinned(true);
+      }
+    };
+    const renderPieChart = (title: string, items: Array<{ label: string; amount: number; children?: Array<{ label: string; amount: number }> }>) => {
       const total = items.reduce((sum, item) => sum + item.amount, 0);
       const colors = ['#2563eb', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#64748b'];
       const circumference = 2 * Math.PI * 52;
@@ -828,9 +858,11 @@ export default function FinanceApp() {
         offset += length;
         return segment;
       });
+      const detailItem = pieDetail?.title === title ? items.find(item => item.label === pieDetail.label && item.children?.length) : null;
       return (
-        <section key={title} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800">
+        <section key={title} onMouseLeave={() => { if (!pieDetailPinned) setPieDetail(null); }} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800">
           <h3 className="font-bold text-gray-800 dark:text-gray-100">{title}</h3>
+          {items.some(item => item.children?.length) && <p className="mt-1 text-[10px] text-gray-500 dark:text-gray-400">Passe o mouse ou clique em uma categoria para detalhar.</p>}
           {items.length === 0 ? (
             <p className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">Sem lançamentos neste mês.</p>
           ) : (
@@ -840,24 +872,34 @@ export default function FinanceApp() {
                 {segments.map(segment => (
                   <circle key={segment.label} cx="72" cy="72" r="52" fill="none" stroke={segment.color} strokeWidth="24"
                     strokeDasharray={segment.length + ' ' + (circumference - segment.length)}
-                    strokeDashoffset={-segment.offset} transform="rotate(-90 72 72)" />
+                    strokeDashoffset={-segment.offset} transform="rotate(-90 72 72)" className={segment.children?.length ? 'cursor-pointer' : ''}
+                    onMouseEnter={() => { if (!pieDetailPinned && segment.children?.length) setPieDetail({ title, label: segment.label }); }}
+                    onClick={() => { if (segment.children?.length) togglePieDetail(title, segment.label); }}>
+                    <title>{segment.label}: R$ {formatBRL(segment.amount)}{segment.children?.length ? ' • clique para detalhar' : ''}</title>
+                  </circle>
                 ))}
                 <text x="72" y="68" textAnchor="middle" className="fill-gray-500 dark:fill-gray-400" fontSize="10">Total</text>
                 <text x="72" y="84" textAnchor="middle" className="fill-gray-800 dark:fill-gray-100" fontSize="10" fontWeight="700">R$ {formatBRL(total)}</text>
               </svg>
-              <div className="max-h-56 w-full space-y-2 overflow-y-auto pr-1">
-                {segments.map(segment => (
-                  <div key={segment.label} className="flex items-center justify-between gap-3 text-xs">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: segment.color }} />
-                      <span className="truncate text-gray-700 dark:text-gray-300">{segment.label}</span>
+              <div className="w-full">
+                <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                  {segments.map(segment => (
+                    <div key={segment.label} className="flex items-center justify-between gap-3 text-xs">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: segment.color }} />
+                        {segment.children?.length ? <button type="button" onMouseEnter={() => { if (!pieDetailPinned) setPieDetail({ title, label: segment.label }); }} onClick={() => togglePieDetail(title, segment.label)} className="truncate text-left text-blue-700 underline decoration-dotted underline-offset-2 dark:text-blue-300">{segment.label}</button> : <span className="truncate text-gray-700 dark:text-gray-300">{segment.label}</span>}
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <span className="font-semibold text-gray-800 dark:text-gray-100">R$ {formatBRL(segment.amount)}</span>
+                        <span className="ml-2 text-gray-500 dark:text-gray-400">{(segment.amount / total * 100).toFixed(1)}%</span>
+                      </div>
                     </div>
-                    <div className="shrink-0 text-right">
-                      <span className="font-semibold text-gray-800 dark:text-gray-100">R$ {formatBRL(segment.amount)}</span>
-                      <span className="ml-2 text-gray-500 dark:text-gray-400">{(segment.amount / total * 100).toFixed(1)}%</span>
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
+                {detailItem && <div className="mt-3 rounded-lg border border-blue-100 bg-blue-50 p-3 dark:border-blue-900 dark:bg-blue-900/20">
+                  <div className="mb-2 flex items-center justify-between gap-2"><p className="text-xs font-bold text-gray-800 dark:text-gray-100">{detailItem.label} • detalhamento</p><button type="button" onClick={() => { setPieDetail(null); setPieDetailPinned(false); }} aria-label="Fechar detalhamento" className="text-gray-500 hover:text-gray-800 dark:text-gray-300">×</button></div>
+                  <div className="space-y-1.5">{detailItem.children?.map(child => <div key={child.label} className="flex items-center justify-between gap-3 text-xs"><span className="truncate text-gray-700 dark:text-gray-300">{child.label}</span><span className="shrink-0 font-semibold text-gray-800 dark:text-gray-100">R$ {formatBRL(child.amount)} <span className="font-normal text-gray-500">{(child.amount / detailItem.amount * 100).toFixed(1)}%</span></span></div>)}</div>
+                </div>}
               </div>
             </div>
           )}
@@ -871,7 +913,7 @@ export default function FinanceApp() {
           id: tx.id,
           desc: tx.desc || 'Lançamento',
           person: detailType === 'income' ? (tx.buyerName || '') : '',
-          category: tx.category || 'Sem categoria',
+          category: tx.parentCategory && tx.category !== tx.parentCategory ? String(tx.parentCategory) + ' › ' + String(tx.category) : (tx.category || 'Sem categoria'),
           amount: parseFloat(detailType === 'income' ? tx.totalAmount : tx.myAmount) || 0,
           date: tx.date || '',
           observation: tx.observation || '',
@@ -1475,6 +1517,7 @@ export default function FinanceApp() {
     const [txType, setTxType] = useState('expense');
     const [desc, setDesc] = useState('');
     const [category, setCategory] = useState('');
+    const [subcategory, setSubcategory] = useState('');
     const [incomeAccountId, setIncomeAccountId] = useState('');
     const [saleBuyers, setSaleBuyers] = useState<any[]>([{ name: '', amount: 0, displayAmount: '' }]);
     const [saleAutoSplit, setSaleAutoSplit] = useState(true);
@@ -1502,8 +1545,18 @@ export default function FinanceApp() {
     const bankAccounts = availableCards.filter((card: any) => card.brand === 'Conta/Pix');
     const defaultBankAccountId = bankAccounts.find((card: any) => card.isDefaultAccount)?.id || '';
     const [isSaving, setIsSaving] = useState(false);
-    const categoryOptions = categories.filter((item: any) => item.type === txType && !item.archived).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
-    const selectedCategory = categories.find((item: any) => item.type === txType && item.name === category);
+    const categoryOptions = categories.filter((item: any) => item.type === txType && !item.archived && !item.parentCategoryId).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+    const selectedCategory = categoryOptions.find((item: any) => item.name === category);
+    const subcategoryOptions = categories.filter((item: any) => item.parentCategoryId === selectedCategory?.id && (!item.archived || item.name === subcategory)).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+    const selectedLeafCategory = subcategoryOptions.find((item: any) => item.name === subcategory) || selectedCategory;
+    const categoryData = {
+      category: selectedLeafCategory?.name || category,
+      categoryId: selectedLeafCategory?.id || selectedCategory?.id || '',
+      categorySystemKey: selectedCategory?.systemKey || '',
+      parentCategoryId: selectedCategory?.id || '',
+      parentCategory: selectedCategory?.name || category,
+      subcategory: selectedLeafCategory?.id && selectedLeafCategory.id !== selectedCategory?.id ? selectedLeafCategory.name : ''
+    };
     const isSaleCategory = txType === 'income' && isSalesCategory(selectedCategory || category);
     const isSaleReceivable = isSaleCategory && (salePending || purchaseDate > new Date().toISOString().split('T')[0]);
     const isPayingBillWithCard = txType === 'expense' && methodId === 'bill-credit';
@@ -1667,9 +1720,7 @@ export default function FinanceApp() {
           batch.set(sourceExpenseRef, {
             type: 'expense',
             desc,
-            category,
-            categoryId: selectedCategory?.id || '',
-            categorySystemKey: selectedCategory?.systemKey || '',
+            ...categoryData,
             observation: observation.trim(),
             totalAmount: parsedTotalAmount,
             myAmount: isSplit ? myShare : parsedTotalAmount,
@@ -1706,9 +1757,7 @@ export default function FinanceApp() {
             batch.set(cardPaymentRefs[i], {
               type: 'expense',
               desc: `Pagamento de Pix/Boleto: ${desc}${suffix}`,
-              category,
-              categoryId: selectedCategory?.id || '',
-              categorySystemKey: selectedCategory?.systemKey || '',
+              ...categoryData,
               observation: observation.trim(),
               totalAmount: cardChargeAmount,
               myAmount: 0,
@@ -1755,7 +1804,7 @@ export default function FinanceApp() {
                 : [];
 
             const newTx = {
-              type: txType, desc: desc + suffix, category, categoryId: selectedCategory?.id || '', categorySystemKey: selectedCategory?.systemKey || '', buyerName: isSaleCategory ? saleBuyers.map(buyer => String(buyer.name || '').trim()).join(', ') : '', saleBuyers: isSaleCategory ? saleBuyers.map(buyer => ({ name: String(buyer.name || '').trim(), amount: parseFloat(buyer.amount) || 0 })) : [], isSaleReceivable: installmentIsReceivable, observation: observation.trim(), totalAmount: instTotalAmt, myAmount: instMyAmt, purchaseDate: purchaseDate,
+              type: txType, desc: desc + suffix, ...categoryData, buyerName: isSaleCategory ? saleBuyers.map(buyer => String(buyer.name || '').trim()).join(', ') : '', saleBuyers: isSaleCategory ? saleBuyers.map(buyer => ({ name: String(buyer.name || '').trim(), amount: parseFloat(buyer.amount) || 0 })) : [], isSaleReceivable: installmentIsReceivable, observation: observation.trim(), totalAmount: instTotalAmt, myAmount: instMyAmt, purchaseDate: purchaseDate,
               date: formattedDate, method: cardName, methodId: finalMethodId, splits: instSplits, groupId, status: initialStatus,
               settlementAccountId: initialStatus === 'paid' && txType === 'income' ? incomeAccountId : '',
               isPersonSettlement: txType === 'expense' && personSettlementEnabled && includeInPersonSettlement,
@@ -1767,7 +1816,7 @@ export default function FinanceApp() {
         }
         }
         
-        setDesc(''); setCategory(''); setObservation(''); setIncludeInPersonSettlement(false); setSettlementPersonName(''); setIncomeAccountId(defaultBankAccountId); setBillCreditCardId(''); setSaleBuyers([{ name: '', amount: 0, displayAmount: '' }]); setSaleAutoSplit(true); setSalePending(false); setAmount(''); setDisplayAmount(''); setInstallments(1); setIsSplit(false); setSplits([{ name: '', amount: 0, displayAmount: '', paid: false }]); setExpenseType('installment');
+        setDesc(''); setCategory(''); setSubcategory(''); setObservation(''); setIncludeInPersonSettlement(false); setSettlementPersonName(''); setIncomeAccountId(defaultBankAccountId); setBillCreditCardId(''); setSaleBuyers([{ name: '', amount: 0, displayAmount: '' }]); setSaleAutoSplit(true); setSalePending(false); setAmount(''); setDisplayAmount(''); setInstallments(1); setIsSplit(false); setSplits([{ name: '', amount: 0, displayAmount: '', paid: false }]); setExpenseType('installment');
         setActiveTab('history');
       } catch (err) { console.error(err); setErrorMsg("Erro ao salvar."); } finally { setIsSaving(false); }
     };
@@ -1777,8 +1826,8 @@ export default function FinanceApp() {
         <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100 mb-6">Novo Lançamento</h2>
         
         <div className="flex bg-gray-200 dark:bg-gray-700 p-1 rounded-xl mb-6">
-          <button onClick={() => setTxType('expense')} className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${txType === 'expense' ? 'bg-white dark:bg-gray-600 text-red-600 dark:text-red-400 shadow' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}>Despesa (Gasto)</button>
-          <button onClick={() => setTxType('income')} className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${txType === 'income' ? 'bg-white dark:bg-gray-600 text-emerald-600 dark:text-emerald-400 shadow' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}>Receita (Ganho)</button>
+          <button onClick={() => { setTxType('expense'); setCategory(''); setSubcategory(''); }} className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${txType === 'expense' ? 'bg-white dark:bg-gray-600 text-red-600 dark:text-red-400 shadow' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}>Despesa (Gasto)</button>
+          <button onClick={() => { setTxType('income'); setCategory(''); setSubcategory(''); }} className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${txType === 'income' ? 'bg-white dark:bg-gray-600 text-emerald-600 dark:text-emerald-400 shadow' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}>Receita (Ganho)</button>
         </div>
 
         <form onSubmit={handleSubmit} className={`p-6 rounded-xl shadow-sm border ${txType === 'income' ? 'bg-emerald-50/30 dark:bg-emerald-900/20 border-emerald-100 dark:border-emerald-800' : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700'} space-y-5`}>
@@ -1859,10 +1908,14 @@ export default function FinanceApp() {
 
           <div>
             <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Categoria</label>
-            <select value={category} onChange={e => setCategory(e.target.value)} className="w-full rounded-lg border border-gray-300 bg-white p-3 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
+            <select value={category} onChange={e => { setCategory(e.target.value); setSubcategory(''); }} className="w-full rounded-lg border border-gray-300 bg-white p-3 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
               <option value="">Selecione uma categoria</option>
               {categoryOptions.map((option: any) => <option key={option.id} value={option.name}>{option.name}{option.systemKey === 'sales' ? ' • Categoria especial de vendas' : ''}</option>)}
             </select>
+            {subcategoryOptions.length > 0 && <select value={subcategory} onChange={e => setSubcategory(e.target.value)} className="mt-2 w-full rounded-lg border border-gray-300 bg-white p-3 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
+              <option value="">Sem subcategoria</option>
+              {subcategoryOptions.map((option: any) => <option key={option.id} value={option.name}>{option.name}</option>)}
+            </select>}
           </div>
           {txType === 'income' && !isSaleReceivable && purchaseDate <= new Date().toISOString().split('T')[0] && (
             <div>
@@ -3752,7 +3805,7 @@ export default function FinanceApp() {
     const [managerFilters, setManagerFilters] = useState({ dateMode: 'invoice', dateGranularity: 'month', month: 'all', exactDate: '', type: 'all', status: 'all', methodId: 'all', category: 'all', person: 'all', search: '' });
     const [expandedManagerGroups, setExpandedManagerGroups] = useState<string[]>([]);
     const [editingTx, setEditingTx] = useState<any>(null);
-    const [editForm, setEditForm] = useState<any>({ desc: '', totalAmount: '', date: '', category: '', observation: '' });
+    const [editForm, setEditForm] = useState<any>({ desc: '', totalAmount: '', date: '', category: '', subcategory: '', observation: '' });
     const [editSplits, setEditSplits] = useState<any[]>([]);
     const [editHasSplits, setEditHasSplits] = useState(false);
     const [editSaleBuyers, setEditSaleBuyers] = useState<any[]>([]);
@@ -3761,11 +3814,16 @@ export default function FinanceApp() {
     const [editCalcTarget, setEditCalcTarget] = useState<any>(null);
     const [updateScope, setUpdateScope] = useState('single');
     const [isUpdating, setIsUpdating] = useState(false);
-    const editCategoryOptions = categories.filter((item: any) => item.type === editingTx?.type && (!item.archived || item.id === editingTx?.categoryId || item.name === editingTx?.category)).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+    const editLeafCategory = categories.find((item: any) => item.id === editingTx?.categoryId) || null;
+    const editParentCategory = categories.find((item: any) => item.id === editingTx?.parentCategoryId) || (editLeafCategory?.parentCategoryId ? categories.find((item: any) => item.id === editLeafCategory.parentCategoryId) : editLeafCategory);
+    const editCategoryOptions = categories.filter((item: any) => item.type === editingTx?.type && !item.parentCategoryId && (!item.archived || item.id === editParentCategory?.id)).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
     const editCategoryNames = editCategoryOptions.map((item: any) => item.name);
-    const categoryOptions = editingTx?.category && !editCategoryNames.includes(editingTx.category)
-      ? [{ id: '', name: editingTx.category, systemKey: editingTx.category === 'Vendas' ? 'sales' : '' }, ...editCategoryOptions]
+    const categoryOptions = editingTx?.category && !editCategoryNames.includes(editParentCategory?.name || editingTx.category)
+      ? [{ id: '', name: editParentCategory?.name || editingTx.parentCategory || editingTx.category, systemKey: editingTx.categorySystemKey === 'sales' ? 'sales' : '' }, ...editCategoryOptions]
       : editCategoryOptions;
+    const selectedEditParentCategory = categoryOptions.find((item: any) => item.name === editForm.category);
+    const editSubcategoryOptions = categories.filter((item: any) => item.parentCategoryId === selectedEditParentCategory?.id && (!item.archived || item.name === editForm.subcategory || item.id === editingTx?.categoryId)).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+    const selectedEditLeafCategory = editSubcategoryOptions.find((item: any) => item.name === editForm.subcategory) || selectedEditParentCategory;
     const [payingInvoice, setPayingInvoice] = useState<any>(null);
     const [invoicePaymentAccountId, setInvoicePaymentAccountId] = useState('');
     const [invoiceReceivedAccountId, setInvoiceReceivedAccountId] = useState('');
@@ -4132,11 +4190,14 @@ export default function FinanceApp() {
     const openEditModal = (tx: any) => {
       setEditingTx(tx);
       const editAmount = Number(tx.totalAmount);
+      const txLeafCategory = categories.find((item: any) => item.id === tx.categoryId) || categories.find((item: any) => item.name === tx.category) || null;
+      const txParentCategory = categories.find((item: any) => item.id === tx.parentCategoryId) || (txLeafCategory?.parentCategoryId ? categories.find((item: any) => item.id === txLeafCategory.parentCategoryId) : txLeafCategory);
       setEditForm({
         desc: tx.desc || '',
         totalAmount: Number.isFinite(editAmount) ? formatCurrencyValueForEntry(editAmount, currencyMaskEnabled) : '',
         date: tx.date || '',
-        category: tx.category || '',
+        category: txParentCategory?.name || tx.parentCategory || tx.category || '',
+        subcategory: txLeafCategory?.parentCategoryId ? txLeafCategory.name : (tx.subcategory || ''),
         observation: tx.observation || '',
         isPersonSettlement: Boolean(tx.isPersonSettlement),
         settlementPerson: tx.settlementPerson || ''
@@ -4311,9 +4372,12 @@ export default function FinanceApp() {
             totalAmount: newTotal,
             myAmount: newMyAmount,
             date: updateScope === 'single' ? editForm.date : t.date,
-            category: editForm.category,
-            categoryId: selectedEditCategory?.id || (isSaleIncome ? 'income_sales' : ''),
-            categorySystemKey: selectedEditCategory?.systemKey || (isSaleIncome ? 'sales' : ''),
+            category: selectedEditLeafCategory?.name || editForm.category,
+            categoryId: selectedEditLeafCategory?.id || selectedEditParentCategory?.id || (isSaleIncome ? 'income_sales' : ''),
+            categorySystemKey: selectedEditParentCategory?.systemKey || (isSaleIncome ? 'sales' : ''),
+            parentCategoryId: selectedEditParentCategory?.id || '',
+            parentCategory: selectedEditParentCategory?.name || editForm.category,
+            subcategory: selectedEditLeafCategory?.id && selectedEditLeafCategory.id !== selectedEditParentCategory?.id ? selectedEditLeafCategory.name : '',
             observation: editForm.observation.trim(),
             isPersonSettlement: personSettlementEnabled ? Boolean(editForm.isPersonSettlement) : Boolean(t.isPersonSettlement),
             settlementPerson: personSettlementEnabled ? (editForm.isPersonSettlement ? String(editForm.settlementPerson || '').trim() : '') : (t.settlementPerson || ''),
@@ -4844,10 +4908,14 @@ export default function FinanceApp() {
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Categoria</label>
-                      <select value={editForm.category} onChange={e => setEditForm({ ...editForm, category: e.target.value })} className="w-full rounded-lg border border-gray-300 bg-white p-2.5 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
+                      <select value={editForm.category} onChange={e => setEditForm({ ...editForm, category: e.target.value, subcategory: '' })} className="w-full rounded-lg border border-gray-300 bg-white p-2.5 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
                         <option value="">Sem categoria</option>
                         {categoryOptions.map((category: any) => <option key={category.id || category.name} value={category.name}>{category.name}{category.systemKey === 'sales' ? ' • Categoria especial de vendas' : ''}</option>)}
                       </select>
+                      {editSubcategoryOptions.length > 0 && <select value={editForm.subcategory || ''} onChange={e => setEditForm({ ...editForm, subcategory: e.target.value })} className="mt-2 w-full rounded-lg border border-gray-300 bg-white p-2.5 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
+                        <option value="">Sem subcategoria</option>
+                        {editSubcategoryOptions.map((subcategory: any) => <option key={subcategory.id} value={subcategory.name}>{subcategory.name}</option>)}
+                      </select>}
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Valor Total (R$)</label>
@@ -5007,36 +5075,59 @@ export default function FinanceApp() {
   const CategoriesTab = () => {
     const [categoryType, setCategoryType] = useState('expense');
     const [categoryName, setCategoryName] = useState('');
+    const [selectedParentCategoryId, setSelectedParentCategoryId] = useState('');
     const [editingCategory, setEditingCategory] = useState<any>(null);
     const [showArchivedCategories, setShowArchivedCategories] = useState(false);
     const [categoryMessage, setCategoryMessage] = useState('');
     const [categoryBusy, setCategoryBusy] = useState(false);
 
-    const categoryUsageCount = (category: any) => transactions.filter((tx: any) => tx.categoryId === category.id || (!tx.categoryId && tx.category === category.name)).length;
-    const resetCategoryForm = () => { setEditingCategory(null); setCategoryName(''); setCategoryType('expense'); setCategoryMessage(''); };
+    const categoryUsageCount = (category: any) => transactions.filter((tx: any) => tx.categoryId === category.id || tx.parentCategoryId === category.id || (!tx.categoryId && tx.category === category.name)).length;
+    const resetCategoryForm = () => { setEditingCategory(null); setCategoryName(''); setCategoryType('expense'); setSelectedParentCategoryId(''); setCategoryMessage(''); };
     const saveCategory = async (event: any) => {
       event.preventDefault();
       const name = categoryName.trim();
       if (!user || !name) return;
       const type = editingCategory?.type || categoryType;
-      const duplicate = categories.some((item: any) => item.type === type && normalizeCategoryName(item.name) === normalizeCategoryName(name) && item.id !== editingCategory?.id);
-      if (duplicate) { setCategoryMessage('Já existe uma categoria com esse nome neste tipo.'); return; }
+      const parentCategoryId = String(editingCategory?.parentCategoryId || selectedParentCategoryId || '');
+      const parentCategory = categories.find((item: any) => item.id === parentCategoryId) || null;
+      if (parentCategoryId && (!parentCategory || parentCategory.type !== type || parentCategory.parentCategoryId || parentCategory.systemKey === 'sales')) {
+        setCategoryMessage('Escolha uma categoria principal válida. Vendas não aceita subcategorias.');
+        return;
+      }
+      const duplicate = categories.some((item: any) => item.type === type && String(item.parentCategoryId || '') === parentCategoryId && normalizeCategoryName(item.name) === normalizeCategoryName(name) && item.id !== editingCategory?.id);
+      if (duplicate) { setCategoryMessage('Já existe uma categoria com esse nome neste nível.'); return; }
       setCategoryBusy(true); setCategoryMessage('');
       try {
         if (editingCategory) {
-          const affected = transactions.filter((tx: any) => tx.categoryId === editingCategory.id || (!tx.categoryId && tx.category === editingCategory.name));
+          const affected = transactions.filter((tx: any) => tx.categoryId === editingCategory.id || (!editingCategory.parentCategoryId && tx.parentCategoryId === editingCategory.id) || (!tx.categoryId && tx.category === editingCategory.name));
           if (affected.length && name !== editingCategory.name && !window.confirm(`A alteração atualizará a categoria em ${affected.length} lançamento(s). Deseja continuar?`)) return;
           for (let start = 0; start < affected.length; start += 400) {
             const batch = writeBatch(db);
-            affected.slice(start, start + 400).forEach((tx: any) => batch.update(doc(db, 'users', user.uid, 'transactions', tx.id), { category: name, categoryId: editingCategory.id, categorySystemKey: editingCategory.systemKey || '' }));
+            affected.slice(start, start + 400).forEach((tx: any) => {
+              const isDirectCategory = tx.categoryId === editingCategory.id || (!tx.categoryId && tx.category === editingCategory.name);
+              const changes: any = {};
+              if (isDirectCategory) {
+                changes.category = name;
+                changes.categoryId = editingCategory.id;
+                changes.categorySystemKey = editingCategory.systemKey || '';
+                changes.parentCategoryId = parentCategoryId || editingCategory.id;
+                changes.parentCategory = parentCategory?.name || name;
+                changes.subcategory = parentCategoryId ? name : '';
+              }
+              if (!editingCategory.parentCategoryId && tx.parentCategoryId === editingCategory.id) {
+                changes.parentCategory = name;
+                changes.parentCategoryId = editingCategory.id;
+              }
+              batch.update(doc(db, 'users', user.uid, 'transactions', tx.id), changes);
+            });
             await batch.commit();
           }
           await updateDoc(doc(db, 'users', user.uid, 'categories', editingCategory.id), { name, updatedAt: new Date().toISOString() });
           setCategoryMessage(`Categoria alterada. ${affected.length} lançamento(s) atualizado(s).`);
         } else {
           const ref = doc(collection(db, 'users', user.uid, 'categories'));
-          await setDoc(ref, { type, name, archived: false, createdAt: new Date().toISOString() });
-          setCategoryMessage('Categoria cadastrada.');
+          await setDoc(ref, { type, name, parentCategoryId, archived: false, createdAt: new Date().toISOString() });
+          setCategoryMessage(parentCategoryId ? 'Subcategoria cadastrada.' : 'Categoria cadastrada.');
         }
         resetCategoryForm();
       } catch (error) { console.error('Erro ao salvar categoria', error); setCategoryMessage('Não foi possível salvar a categoria. Tente novamente.'); }
@@ -5045,6 +5136,11 @@ export default function FinanceApp() {
     const toggleCategoryArchive = async (category: any) => {
       if (!user) return;
       if (category.systemKey === 'sales') { setCategoryMessage('A categoria especial de vendas não pode ser arquivada.'); return; }
+      const activeChildren = categories.filter((item: any) => item.parentCategoryId === category.id && !item.archived);
+      if (!category.parentCategoryId && !category.archived && activeChildren.length) {
+        setCategoryMessage('Arquive primeiro as subcategorias ativas antes de arquivar esta categoria.');
+        return;
+      }
       const usage = categoryUsageCount(category);
       if (!category.archived && usage && !window.confirm(`A categoria será arquivada e continuará nos ${usage} lançamento(s) do histórico. Deseja continuar?`)) return;
       setCategoryBusy(true);
@@ -5057,9 +5153,11 @@ export default function FinanceApp() {
     const deleteCategory = async (category: any) => {
       if (!user) return;
       if (category.systemKey === 'sales') { setCategoryMessage('A categoria especial de vendas não pode ser excluída.'); return; }
+      const children = categories.filter((item: any) => item.parentCategoryId === category.id);
+      if (!category.parentCategoryId && children.length) { setCategoryMessage('Exclua primeiro as subcategorias desta categoria.'); return; }
       const usage = categoryUsageCount(category);
-      if (usage) { setCategoryMessage(`Esta categoria está vinculada a ${usage} lançamento(s). Arquive-a ou renomeie-a para preservar o histórico.`); return; }
-      if (!window.confirm(`Excluir a categoria “${category.name}”?`)) return;
+      if (usage) { setCategoryMessage('Esta categoria está vinculada a ' + usage + ' lançamento(s). Arquive-a ou renomeie-a para preservar o histórico.'); return; }
+      if (!window.confirm('Excluir a categoria “' + category.name + '”?')) return;
       setCategoryBusy(true);
       try { await deleteDoc(doc(db, 'users', user.uid, 'categories', category.id)); setCategoryMessage('Categoria excluída.'); }
       catch (error) { console.error('Erro ao excluir categoria', error); setCategoryMessage('Não foi possível excluir a categoria.'); }
@@ -5074,28 +5172,30 @@ export default function FinanceApp() {
             <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-800">
               <div className="mb-4">
                 <h3 className="text-lg font-bold text-gray-800 dark:text-gray-100">Categorias</h3>
-                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Categorias são separadas entre receitas e despesas. Renomear atualiza o histórico; arquivar preserva os lançamentos e remove a opção de novos registros.</p>
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Categorias são separadas entre receitas e despesas. Subcategorias são opcionais; Vendas permanece isolada. Renomear atualiza o histórico e arquivar preserva os lançamentos.</p>
               </div>
-              <form onSubmit={saveCategory} className="mb-4 grid gap-2 sm:grid-cols-[1fr_1.5fr_auto]">
-                {!editingCategory && <select value={categoryType} onChange={event => setCategoryType(event.target.value)} className="rounded-lg border border-gray-300 bg-white p-2.5 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100"><option value="expense">Despesa</option><option value="income">Receita</option></select>}
-                <input value={categoryName} onChange={event => setCategoryName(event.target.value)} maxLength={50} required placeholder="Nome da categoria" className="rounded-lg border border-gray-300 bg-white p-2.5 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100" />
-                <div className="flex gap-2">{editingCategory && <button type="button" onClick={resetCategoryForm} className="rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-700 dark:bg-gray-700 dark:text-gray-200">Cancelar</button>}<button type="submit" disabled={categoryBusy} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{categoryBusy ? 'Salvando…' : editingCategory ? 'Salvar' : 'Adicionar'}</button></div>
+              <form onSubmit={saveCategory} className="mb-4 grid gap-2 sm:grid-cols-2">
+                {!editingCategory && <select value={categoryType} onChange={event => { setCategoryType(event.target.value); setSelectedParentCategoryId(''); }} className="rounded-lg border border-gray-300 bg-white p-2.5 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100"><option value="expense">Despesa</option><option value="income">Receita</option></select>}
+                {!editingCategory && <select value={selectedParentCategoryId} onChange={event => setSelectedParentCategoryId(event.target.value)} className="rounded-lg border border-gray-300 bg-white p-2.5 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100"><option value="">Categoria principal (sem pai)</option>{categories.filter((item: any) => item.type === categoryType && !item.archived && !item.parentCategoryId && item.systemKey !== 'sales').sort((x: any, y: any) => x.name.localeCompare(y.name, 'pt-BR')).map((item: any) => <option key={item.id} value={item.id}>Subcategoria de {item.name}</option>)}</select>}
+                {editingCategory?.parentCategoryId && <p className="rounded-lg bg-gray-50 p-2.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300 sm:col-span-2">Subcategoria de {categories.find((item: any) => item.id === editingCategory.parentCategoryId)?.name || 'categoria arquivada'}</p>}
+                <input value={categoryName} onChange={event => setCategoryName(event.target.value)} maxLength={50} required placeholder={selectedParentCategoryId ? 'Nome da subcategoria' : 'Nome da categoria'} className="rounded-lg border border-gray-300 bg-white p-2.5 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100" />
+                <div className="flex gap-2"><button type="submit" disabled={categoryBusy} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{categoryBusy ? 'Salvando…' : editingCategory ? 'Salvar' : selectedParentCategoryId ? 'Adicionar subcategoria' : 'Adicionar categoria'}</button>{editingCategory && <button type="button" onClick={resetCategoryForm} className="rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-700 dark:bg-gray-700 dark:text-gray-200">Cancelar</button>}</div>
               </form>
               <label className="mb-3 flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300"><input type="checkbox" checked={showArchivedCategories} onChange={event => setShowArchivedCategories(event.target.checked)} className="h-4 w-4 rounded text-blue-600" />Exibir categorias arquivadas</label>
               {categoryMessage && <p role="status" className="mb-3 rounded-lg bg-blue-50 p-2 text-xs text-blue-800 dark:bg-blue-900/30 dark:text-blue-200">{categoryMessage}</p>}
               <div className="space-y-2">
                 {['expense', 'income'].map(type => {
-                  const rows = categories.filter((category: any) => category.type === type && (showArchivedCategories || !category.archived)).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+                  const rows = categories.filter((category: any) => category.type === type && (showArchivedCategories || !category.archived)).sort((a: any, b: any) => Number(Boolean(a.parentCategoryId)) - Number(Boolean(b.parentCategoryId)) || String(a.name).localeCompare(String(b.name), 'pt-BR'));
                   return <section key={type}>
                     <h4 className="mb-2 mt-4 text-xs font-bold uppercase text-gray-500 dark:text-gray-400">{type === 'expense' ? 'Despesas' : 'Receitas'}</h4>
                     {rows.length === 0 && <p className="text-xs text-gray-400">Nenhuma categoria.</p>}
                     {rows.map((category: any) => <div key={category.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-100 p-3 dark:border-gray-700">
                       <div className="min-w-0">
-                        <p className="break-words text-sm font-semibold text-gray-800 dark:text-gray-100">{category.name}{category.archived ? <span className="ml-2 text-[10px] font-medium text-amber-600 dark:text-amber-300">Arquivada</span> : null}</p>
+                        <p className="break-words text-sm font-semibold text-gray-800 dark:text-gray-100">{category.parentCategoryId ? <span className="mr-1 text-gray-400">↳</span> : null}{category.name}{category.parentCategoryId ? <span className="ml-1 text-[10px] font-normal text-gray-500 dark:text-gray-400">• {categories.find((item: any) => item.id === category.parentCategoryId)?.name}</span> : null}{category.archived ? <span className="ml-2 text-[10px] font-medium text-amber-600 dark:text-amber-300">Arquivada</span> : null}</p>
                         {category.systemKey === 'sales' ? <p className="mt-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">★ Categoria especial de vendas • não pode ser excluída ou arquivada</p> : <p className="mt-0.5 text-[10px] text-gray-500 dark:text-gray-400">{categoryUsageCount(category)} lançamento(s) vinculado(s)</p>}
                       </div>
                       <div className="flex shrink-0 gap-1">
-                        <button type="button" disabled={categoryBusy} onClick={() => { setEditingCategory(category); setCategoryName(category.name); setCategoryType(category.type); setCategoryMessage(''); }} className="rounded-lg px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-300 dark:hover:bg-blue-900/30">Renomear</button>
+                        <button type="button" disabled={categoryBusy} onClick={() => { setEditingCategory(category); setCategoryName(category.name); setCategoryType(category.type); setSelectedParentCategoryId(category.parentCategoryId || ''); setCategoryMessage(''); }} className="rounded-lg px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-300 dark:hover:bg-blue-900/30">Renomear</button>
                         {category.systemKey !== 'sales' && <button type="button" disabled={categoryBusy} onClick={() => toggleCategoryArchive(category)} className="rounded-lg px-2 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-50 dark:text-amber-300 dark:hover:bg-amber-900/30">{category.archived ? 'Reativar' : 'Arquivar'}</button>}
                         {category.systemKey !== 'sales' && <button type="button" disabled={categoryBusy} onClick={() => deleteCategory(category)} className="rounded-lg px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-900/30">Excluir</button>}
                       </div>
