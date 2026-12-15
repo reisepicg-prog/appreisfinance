@@ -4,6 +4,28 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, reauthenticateWithPopup, onAuthStateChanged, signOut } from 'firebase/auth';
 import { getFirestore, collection, doc, setDoc, onSnapshot, query, deleteDoc, updateDoc, addDoc, writeBatch } from 'firebase/firestore';
 
+const DEFAULT_CATEGORIES = [
+  { id: 'income_salary', type: 'income', name: 'Salário', archived: false },
+  { id: 'income_extra', type: 'income', name: 'Renda extra', archived: false },
+  { id: 'income_investments', type: 'income', name: 'Investimentos', archived: false },
+  { id: 'income_sales', type: 'income', name: 'Vendas', systemKey: 'sales', archived: false },
+  { id: 'income_refund', type: 'income', name: 'Reembolso', archived: false },
+  { id: 'income_other', type: 'income', name: 'Outros', archived: false },
+  { id: 'expense_housing', type: 'expense', name: 'Moradia', archived: false },
+  { id: 'expense_food', type: 'expense', name: 'Alimentação', archived: false },
+  { id: 'expense_transport', type: 'expense', name: 'Transporte', archived: false },
+  { id: 'expense_health', type: 'expense', name: 'Saúde', archived: false },
+  { id: 'expense_education', type: 'expense', name: 'Educação', archived: false },
+  { id: 'expense_leisure', type: 'expense', name: 'Lazer', archived: false },
+  { id: 'expense_bills', type: 'expense', name: 'Contas e serviços', archived: false },
+  { id: 'expense_shopping', type: 'expense', name: 'Compras', archived: false },
+  { id: 'expense_taxes', type: 'expense', name: 'Impostos', archived: false },
+  { id: 'expense_other', type: 'expense', name: 'Outros', archived: false }
+];
+
+const normalizeCategoryName = (value: string) => String(value || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
+const isSalesCategory = (category: any) => Boolean(category?.systemKey === 'sales' || category?.categorySystemKey === 'sales' || category?.id === 'income_sales' || category?.categoryId === 'income_sales' || category === 'Vendas');
+
 // --- Auto-Injeção do Tailwind CSS e Configuração do Modo Escuro ---
 if (typeof document !== 'undefined' && !document.getElementById('tailwind-script')) {
   const configScript = document.createElement('script');
@@ -444,6 +466,7 @@ const AIAssistantModal = ({ user, onClose }: { user: any; onClose: () => void })
 export default function FinanceApp() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [transactions, setTransactions] = useState<any[]>([]);
+  const [categories, setCategories] = useState<any[]>([]);
   const [cards, setCards] = useState<any[]>([]);
   const [investments, setInvestments] = useState<any[]>([]);
   const [salesHistory, setSalesHistory] = useState<any[]>([]);
@@ -585,6 +608,32 @@ export default function FinanceApp() {
       setIsLoading(false);
     }, console.error);
 
+    const categoriesQuery = query(collection(db, 'users', user.uid, 'categories'));
+    let categorySeedStarted = false;
+    const unsubscribeCategories = onSnapshot(categoriesQuery, snapshot => {
+      if (snapshot.empty) {
+        const seededCategories = DEFAULT_CATEGORIES.map(category => ({ ...category }));
+        setCategories(seededCategories);
+        if (!categorySeedStarted) {
+          categorySeedStarted = true;
+          const batch = writeBatch(db);
+          seededCategories.forEach(category => batch.set(doc(db, 'users', user.uid, 'categories', category.id), { ...category, createdAt: new Date().toISOString() }));
+          batch.commit().catch(error => console.error('Erro ao inicializar categorias', error));
+        }
+        return;
+      }
+      const loadedCategories = snapshot.docs.map(categoryDoc => ({ id: categoryDoc.id, ...categoryDoc.data() }));
+      const loadedIds = new Set(loadedCategories.map((category: any) => category.id));
+      const missingDefaults = DEFAULT_CATEGORIES.filter(category => !loadedIds.has(category.id));
+      if (missingDefaults.length && !categorySeedStarted) {
+        categorySeedStarted = true;
+        const batch = writeBatch(db);
+        missingDefaults.forEach(category => batch.set(doc(db, 'users', user.uid, 'categories', category.id), { ...category, createdAt: new Date().toISOString() }));
+        batch.commit().catch(error => console.error('Erro ao completar categorias padrão', error));
+      }
+      setCategories([...loadedCategories, ...missingDefaults]);
+    }, console.error);
+
     const cardsQuery = query(collection(db, 'users', user.uid, 'cards'));
     const unsubscribeCards = onSnapshot(cardsQuery, (snapshot) => {
       setCards(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
@@ -614,7 +663,7 @@ export default function FinanceApp() {
       setPersonSettlements(entries);
     }, console.error);
 
-    return () => { unsubscribeTxs(); unsubscribeCards(); unsubscribeInv(); unsubscribeSales(); unsubscribeProceeds(); unsubscribeSettlements(); };
+    return () => { unsubscribeTxs(); unsubscribeCategories(); unsubscribeCards(); unsubscribeInv(); unsubscribeSales(); unsubscribeProceeds(); unsubscribeSettlements(); };
   }, [user]);
 
   const handleDeleteDoc = async (id: string) => {
@@ -679,7 +728,7 @@ export default function FinanceApp() {
         }]
       )),
       ...incomes.flatMap((tx: any) => {
-        if (tx.category !== 'Vendas' || (!tx.isSaleReceivable && tx.status === 'paid')) return [];
+        if (!isSalesCategory(tx) || (!tx.isSaleReceivable && tx.status === 'paid')) return [];
         const saleSplits = (tx.splits || []).filter((split: any) => split?.isSaleReceivable);
         if (saleSplits.length) {
           return saleSplits.flatMap((split: any, splitIndex: number) => split?.paid ? [] : [{
@@ -1450,8 +1499,9 @@ export default function FinanceApp() {
     const bankAccounts = availableCards.filter((card: any) => card.brand === 'Conta/Pix');
     const defaultBankAccountId = bankAccounts.find((card: any) => card.isDefaultAccount)?.id || '';
     const [isSaving, setIsSaving] = useState(false);
-    const categoryOptions = txType === 'income' ? ['Salário', 'Renda extra', 'Investimentos', 'Vendas', 'Reembolso', 'Outros'] : ['Moradia', 'Alimentação', 'Transporte', 'Saúde', 'Educação', 'Lazer', 'Contas e serviços', 'Compras', 'Impostos', 'Outros'];
-    const isSaleCategory = txType === 'income' && category === 'Vendas';
+    const categoryOptions = categories.filter((item: any) => item.type === txType && !item.archived).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+    const selectedCategory = categories.find((item: any) => item.type === txType && item.name === category);
+    const isSaleCategory = txType === 'income' && isSalesCategory(selectedCategory || category);
     const isSaleReceivable = isSaleCategory && (salePending || purchaseDate > new Date().toISOString().split('T')[0]);
     const isPayingBillWithCard = txType === 'expense' && methodId === 'bill-credit';
     const creditCards = availableCards.filter((card: any) => (parseFloat(card.limit) || 0) > 0);
@@ -1615,6 +1665,8 @@ export default function FinanceApp() {
             type: 'expense',
             desc,
             category,
+            categoryId: selectedCategory?.id || '',
+            categorySystemKey: selectedCategory?.systemKey || '',
             observation: observation.trim(),
             totalAmount: parsedTotalAmount,
             myAmount: isSplit ? myShare : parsedTotalAmount,
@@ -1652,6 +1704,8 @@ export default function FinanceApp() {
               type: 'expense',
               desc: `Pagamento de Pix/Boleto: ${desc}${suffix}`,
               category,
+              categoryId: selectedCategory?.id || '',
+              categorySystemKey: selectedCategory?.systemKey || '',
               observation: observation.trim(),
               totalAmount: cardChargeAmount,
               myAmount: 0,
@@ -1698,7 +1752,7 @@ export default function FinanceApp() {
                 : [];
 
             const newTx = {
-              type: txType, desc: desc + suffix, category, buyerName: isSaleCategory ? saleBuyers.map(buyer => String(buyer.name || '').trim()).join(', ') : '', saleBuyers: isSaleCategory ? saleBuyers.map(buyer => ({ name: String(buyer.name || '').trim(), amount: parseFloat(buyer.amount) || 0 })) : [], isSaleReceivable: installmentIsReceivable, observation: observation.trim(), totalAmount: instTotalAmt, myAmount: instMyAmt, purchaseDate: purchaseDate,
+              type: txType, desc: desc + suffix, category, categoryId: selectedCategory?.id || '', categorySystemKey: selectedCategory?.systemKey || '', buyerName: isSaleCategory ? saleBuyers.map(buyer => String(buyer.name || '').trim()).join(', ') : '', saleBuyers: isSaleCategory ? saleBuyers.map(buyer => ({ name: String(buyer.name || '').trim(), amount: parseFloat(buyer.amount) || 0 })) : [], isSaleReceivable: installmentIsReceivable, observation: observation.trim(), totalAmount: instTotalAmt, myAmount: instMyAmt, purchaseDate: purchaseDate,
               date: formattedDate, method: cardName, methodId: finalMethodId, splits: instSplits, groupId, status: initialStatus,
               settlementAccountId: initialStatus === 'paid' && txType === 'income' ? incomeAccountId : '',
               isPersonSettlement: txType === 'expense' && personSettlementEnabled && includeInPersonSettlement,
@@ -1804,7 +1858,7 @@ export default function FinanceApp() {
             <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Categoria</label>
             <select value={category} onChange={e => setCategory(e.target.value)} className="w-full rounded-lg border border-gray-300 bg-white p-3 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
               <option value="">Selecione uma categoria</option>
-              {categoryOptions.map(option => <option key={option} value={option}>{option}</option>)}
+              {categoryOptions.map((option: any) => <option key={option.id} value={option.name}>{option.name}{option.systemKey === 'sales' ? ' • Categoria especial de vendas' : ''}</option>)}
             </select>
           </div>
           {txType === 'income' && !isSaleReceivable && purchaseDate <= new Date().toISOString().split('T')[0] && (
@@ -3704,11 +3758,10 @@ export default function FinanceApp() {
     const [editCalcTarget, setEditCalcTarget] = useState<any>(null);
     const [updateScope, setUpdateScope] = useState('single');
     const [isUpdating, setIsUpdating] = useState(false);
-    const editCategoryOptions = editingTx?.type === 'income'
-      ? ['Salário', 'Renda extra', 'Investimentos', 'Vendas', 'Reembolso', 'Outros']
-      : ['Moradia', 'Alimentação', 'Transporte', 'Saúde', 'Educação', 'Lazer', 'Contas e serviços', 'Compras', 'Impostos', 'Outros'];
-    const categoryOptions = editingTx?.category && !editCategoryOptions.includes(editingTx.category)
-      ? [editingTx.category, ...editCategoryOptions]
+    const editCategoryOptions = categories.filter((item: any) => item.type === editingTx?.type && (!item.archived || item.id === editingTx?.categoryId || item.name === editingTx?.category)).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+    const editCategoryNames = editCategoryOptions.map((item: any) => item.name);
+    const categoryOptions = editingTx?.category && !editCategoryNames.includes(editingTx.category)
+      ? [{ id: '', name: editingTx.category, systemKey: editingTx.category === 'Vendas' ? 'sales' : '' }, ...editCategoryOptions]
       : editCategoryOptions;
     const [payingInvoice, setPayingInvoice] = useState<any>(null);
     const [invoicePaymentAccountId, setInvoicePaymentAccountId] = useState('');
@@ -4146,7 +4199,7 @@ export default function FinanceApp() {
     };
 
     useEffect(() => {
-      if (!editingTx || !editSaleAutoSplit || editingTx.type !== 'income' || editForm.category !== 'Vendas' || !editSaleBuyers.length) return;
+      if (!editingTx || !editSaleAutoSplit || editingTx.type !== 'income' || !isSalesCategory(categories.find((item: any) => item.type === 'income' && item.name === editForm.category) || editForm.category) || !editSaleBuyers.length) return;
       const totalCents = Math.round((parseCurrencyToNumber(editForm.totalAmount, currencyMaskEnabled) || 0) * 100);
       const baseCents = Math.floor(totalCents / editSaleBuyers.length);
       const remainingCents = totalCents - baseCents * editSaleBuyers.length;
@@ -4184,7 +4237,8 @@ export default function FinanceApp() {
           })
         : [];
       const splitTotal = cleanedSplits.reduce((sum: number, split: any) => sum + split.amount, 0);
-      const isSaleIncome = editingTx.type === 'income' && editForm.category === 'Vendas';
+      const selectedEditCategory = categories.find((item: any) => item.type === editingTx.type && item.name === editForm.category);
+      const isSaleIncome = editingTx.type === 'income' && isSalesCategory(selectedEditCategory || (editingTx.categorySystemKey === 'sales' && editForm.category === editingTx.category ? editingTx : editForm.category));
       const cleanedBuyers = isSaleIncome
         ? editSaleBuyers.filter((buyer: any) => String(buyer.name || '').trim()).map((buyer: any) => ({
             ...buyer,
@@ -4255,6 +4309,8 @@ export default function FinanceApp() {
             myAmount: newMyAmount,
             date: updateScope === 'single' ? editForm.date : t.date,
             category: editForm.category,
+            categoryId: selectedEditCategory?.id || (isSaleIncome ? 'income_sales' : ''),
+            categorySystemKey: selectedEditCategory?.systemKey || (isSaleIncome ? 'sales' : ''),
             observation: editForm.observation.trim(),
             isPersonSettlement: personSettlementEnabled ? Boolean(editForm.isPersonSettlement) : Boolean(t.isPersonSettlement),
             settlementPerson: personSettlementEnabled ? (editForm.isPersonSettlement ? String(editForm.settlementPerson || '').trim() : '') : (t.settlementPerson || ''),
@@ -4787,7 +4843,7 @@ export default function FinanceApp() {
                       <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Categoria</label>
                       <select value={editForm.category} onChange={e => setEditForm({ ...editForm, category: e.target.value })} className="w-full rounded-lg border border-gray-300 bg-white p-2.5 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
                         <option value="">Sem categoria</option>
-                        {categoryOptions.map(category => <option key={category} value={category}>{category}</option>)}
+                        {categoryOptions.map((category: any) => <option key={category.id || category.name} value={category.name}>{category.name}{category.systemKey === 'sales' ? ' • Categoria especial de vendas' : ''}</option>)}
                       </select>
                     </div>
                     <div>
@@ -4856,7 +4912,7 @@ export default function FinanceApp() {
                     </section>
                   )}
 
-                  {editingTx.type === 'income' && editForm.category === 'Vendas' && (
+                  {editingTx.type === 'income' && isSalesCategory(categories.find((item: any) => item.type === 'income' && item.name === editForm.category) || (editingTx.categorySystemKey === 'sales' && editForm.category === editingTx.category ? editingTx : editForm.category)) && (
                     <section className="space-y-3 rounded-xl border border-emerald-100 bg-emerald-50/50 p-4 dark:border-emerald-800/50 dark:bg-emerald-900/20">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
@@ -4948,9 +5004,69 @@ export default function FinanceApp() {
   const SettingsTab = () => {
     const [importMsg, setImportMsg] = useState({ text: '', type: '' });
     const [isProcessing, setIsProcessing] = useState(false);
+    const [categoryType, setCategoryType] = useState('expense');
+    const [categoryName, setCategoryName] = useState('');
+    const [editingCategory, setEditingCategory] = useState<any>(null);
+    const [showArchivedCategories, setShowArchivedCategories] = useState(false);
+    const [categoryMessage, setCategoryMessage] = useState('');
+    const [categoryBusy, setCategoryBusy] = useState(false);
+
+    const categoryUsageCount = (category: any) => transactions.filter((tx: any) => tx.categoryId === category.id || (!tx.categoryId && tx.category === category.name)).length;
+    const resetCategoryForm = () => { setEditingCategory(null); setCategoryName(''); setCategoryType('expense'); setCategoryMessage(''); };
+    const saveCategory = async (event: any) => {
+      event.preventDefault();
+      const name = categoryName.trim();
+      if (!user || !name) return;
+      const type = editingCategory?.type || categoryType;
+      const duplicate = categories.some((item: any) => item.type === type && normalizeCategoryName(item.name) === normalizeCategoryName(name) && item.id !== editingCategory?.id);
+      if (duplicate) { setCategoryMessage('Já existe uma categoria com esse nome neste tipo.'); return; }
+      setCategoryBusy(true); setCategoryMessage('');
+      try {
+        if (editingCategory) {
+          const affected = transactions.filter((tx: any) => tx.categoryId === editingCategory.id || (!tx.categoryId && tx.category === editingCategory.name));
+          if (affected.length && name !== editingCategory.name && !window.confirm(`A alteração atualizará a categoria em ${affected.length} lançamento(s). Deseja continuar?`)) return;
+          for (let start = 0; start < affected.length; start += 400) {
+            const batch = writeBatch(db);
+            affected.slice(start, start + 400).forEach((tx: any) => batch.update(doc(db, 'users', user.uid, 'transactions', tx.id), { category: name, categoryId: editingCategory.id, categorySystemKey: editingCategory.systemKey || '' }));
+            await batch.commit();
+          }
+          await updateDoc(doc(db, 'users', user.uid, 'categories', editingCategory.id), { name, updatedAt: new Date().toISOString() });
+          setCategoryMessage(`Categoria alterada. ${affected.length} lançamento(s) atualizado(s).`);
+        } else {
+          const ref = doc(collection(db, 'users', user.uid, 'categories'));
+          await setDoc(ref, { type, name, archived: false, createdAt: new Date().toISOString() });
+          setCategoryMessage('Categoria cadastrada.');
+        }
+        resetCategoryForm();
+      } catch (error) { console.error('Erro ao salvar categoria', error); setCategoryMessage('Não foi possível salvar a categoria. Tente novamente.'); }
+      finally { setCategoryBusy(false); }
+    };
+    const toggleCategoryArchive = async (category: any) => {
+      if (!user) return;
+      if (category.systemKey === 'sales') { setCategoryMessage('A categoria especial de vendas não pode ser arquivada.'); return; }
+      const usage = categoryUsageCount(category);
+      if (!category.archived && usage && !window.confirm(`A categoria será arquivada e continuará nos ${usage} lançamento(s) do histórico. Deseja continuar?`)) return;
+      setCategoryBusy(true);
+      try {
+        await updateDoc(doc(db, 'users', user.uid, 'categories', category.id), { archived: !category.archived, updatedAt: new Date().toISOString() });
+        setCategoryMessage(category.archived ? 'Categoria reativada.' : 'Categoria arquivada. Os lançamentos existentes foram preservados.');
+      } catch (error) { console.error('Erro ao arquivar categoria', error); setCategoryMessage('Não foi possível alterar a categoria.'); }
+      finally { setCategoryBusy(false); }
+    };
+    const deleteCategory = async (category: any) => {
+      if (!user) return;
+      if (category.systemKey === 'sales') { setCategoryMessage('A categoria especial de vendas não pode ser excluída.'); return; }
+      const usage = categoryUsageCount(category);
+      if (usage) { setCategoryMessage(`Esta categoria está vinculada a ${usage} lançamento(s). Arquive-a ou renomeie-a para preservar o histórico.`); return; }
+      if (!window.confirm(`Excluir a categoria “${category.name}”?`)) return;
+      setCategoryBusy(true);
+      try { await deleteDoc(doc(db, 'users', user.uid, 'categories', category.id)); setCategoryMessage('Categoria excluída.'); }
+      catch (error) { console.error('Erro ao excluir categoria', error); setCategoryMessage('Não foi possível excluir a categoria.'); }
+      finally { setCategoryBusy(false); }
+    };
 
     const handleExportJSON = () => {
-      const data = { transactions, cards, investments, salesHistory, investmentProceeds, personSettlements };
+      const data = { transactions, cards, investments, salesHistory, investmentProceeds, personSettlements, categories };
       const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data));
       const downloadAnchorNode = document.createElement('a');
       downloadAnchorNode.setAttribute("href", dataStr);
@@ -4970,6 +5086,7 @@ export default function FinanceApp() {
         try {
           const data = JSON.parse(e.target.result);
           if (data.cards) for (const card of data.cards) await setDoc(doc(db, 'users', user.uid, 'cards', card.id), card);
+          if (data.categories) for (const category of data.categories) await setDoc(doc(db, 'users', user.uid, 'categories', category.id), category);
           if (data.transactions) for (const tx of data.transactions) await setDoc(doc(db, 'users', user.uid, 'transactions', tx.id), tx);
           if (data.investments) for (const inv of data.investments) await setDoc(doc(db, 'users', user.uid, 'investments', inv.id), inv);
           if (data.salesHistory) for (const sale of data.salesHistory) await setDoc(doc(db, 'users', user.uid, 'salesHistory', sale.id), sale);
@@ -5084,6 +5201,40 @@ export default function FinanceApp() {
               <input type="checkbox" checked={personSettlementEnabled} onChange={event => savePersonSettlementPreference(event.target.checked)} className="mt-1 h-4 w-4 rounded text-indigo-600" />
               <span><strong className="block text-sm text-gray-800 dark:text-gray-100">Habilitar controle de acertos</strong><span className="text-xs text-gray-500 dark:text-gray-400">Mostra a subaba Acertos em Cobrar e a opção de vincular despesas a uma pessoa ou instituição.</span></span>
             </label>
+          </div>
+
+          <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-800">
+            <div className="mb-4">
+              <h3 className="text-lg font-bold text-gray-800 dark:text-gray-100">Categorias</h3>
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Categorias são separadas entre receitas e despesas. Renomear atualiza o histórico; arquivar preserva os lançamentos e remove a opção de novos registros.</p>
+            </div>
+            <form onSubmit={saveCategory} className="mb-4 grid gap-2 sm:grid-cols-[1fr_1.5fr_auto]">
+              {!editingCategory && <select value={categoryType} onChange={event => setCategoryType(event.target.value)} className="rounded-lg border border-gray-300 bg-white p-2.5 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100"><option value="expense">Despesa</option><option value="income">Receita</option></select>}
+              <input value={categoryName} onChange={event => setCategoryName(event.target.value)} maxLength={50} required placeholder="Nome da categoria" className="rounded-lg border border-gray-300 bg-white p-2.5 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100" />
+              <div className="flex gap-2">{editingCategory && <button type="button" onClick={resetCategoryForm} className="rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-700 dark:bg-gray-700 dark:text-gray-200">Cancelar</button>}<button type="submit" disabled={categoryBusy} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{categoryBusy ? 'Salvando…' : editingCategory ? 'Salvar' : 'Adicionar'}</button></div>
+            </form>
+            <label className="mb-3 flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300"><input type="checkbox" checked={showArchivedCategories} onChange={event => setShowArchivedCategories(event.target.checked)} className="h-4 w-4 rounded text-blue-600" />Exibir categorias arquivadas</label>
+            {categoryMessage && <p role="status" className="mb-3 rounded-lg bg-blue-50 p-2 text-xs text-blue-800 dark:bg-blue-900/30 dark:text-blue-200">{categoryMessage}</p>}
+            <div className="space-y-2">
+              {['expense', 'income'].map(type => {
+                const rows = categories.filter((category: any) => category.type === type && (showArchivedCategories || !category.archived)).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+                return <section key={type}>
+                  <h4 className="mb-2 mt-4 text-xs font-bold uppercase text-gray-500 dark:text-gray-400">{type === 'expense' ? 'Despesas' : 'Receitas'}</h4>
+                  {rows.length === 0 && <p className="text-xs text-gray-400">Nenhuma categoria.</p>}
+                  {rows.map((category: any) => <div key={category.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-100 p-3 dark:border-gray-700">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-semibold text-gray-800 dark:text-gray-100">{category.name}{category.archived ? <span className="ml-2 text-[10px] font-medium text-amber-600 dark:text-amber-300">Arquivada</span> : null}</p>
+                      {category.systemKey === 'sales' ? <p className="mt-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">★ Categoria especial de vendas • não pode ser excluída ou arquivada</p> : <p className="mt-0.5 text-[10px] text-gray-500 dark:text-gray-400">{categoryUsageCount(category)} lançamento(s) vinculado(s)</p>}
+                    </div>
+                    <div className="flex shrink-0 gap-1">
+                      <button type="button" disabled={categoryBusy} onClick={() => { setEditingCategory(category); setCategoryName(category.name); setCategoryType(category.type); setCategoryMessage(''); }} className="rounded-lg px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-300 dark:hover:bg-blue-900/30">Renomear</button>
+                      {category.systemKey !== 'sales' && <button type="button" disabled={categoryBusy} onClick={() => toggleCategoryArchive(category)} className="rounded-lg px-2 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-50 dark:text-amber-300 dark:hover:bg-amber-900/30">{category.archived ? 'Reativar' : 'Arquivar'}</button>}
+                      {category.systemKey !== 'sales' && <button type="button" disabled={categoryBusy} onClick={() => deleteCategory(category)} className="rounded-lg px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-900/30">Excluir</button>}
+                    </div>
+                  </div>)}
+                </section>;
+              })}
+            </div>
           </div>
 
           <div className="bg-white dark:bg-gray-800 p-6 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
