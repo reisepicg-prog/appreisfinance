@@ -507,8 +507,8 @@ export default function FinanceApp() {
 
   // --- Estados de Memória (Persistência dos Filtros nas Abas) ---
   const currentMonthStr = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
-  const [filtersColl, setFiltersColl] = useState({ month: currentMonthStr, person: 'all', status: 'all', description: '' });
-  const filtersCollDraftRef = useRef({ month: currentMonthStr, person: 'all', status: 'all', description: '' });
+  const [filtersColl, setFiltersColl] = useState({ month: [currentMonthStr], person: ['all'], status: 'all', description: '' });
+  const filtersCollDraftRef = useRef({ month: [currentMonthStr], person: ['all'], status: 'all', description: '' });
   const defaultHistoryFilters = { dateBasis: 'invoice', dateMode: 'month', month: 'all', exactDate: '', type: 'all', person: 'all', methodId: 'all', unpaidOnly: true, description: '' };
   const [filtersHist, setFiltersHist] = useState(defaultHistoryFilters);
   const filtersHistDraftRef = useRef(defaultHistoryFilters);
@@ -2203,17 +2203,38 @@ export default function FinanceApp() {
       ? currentMonthStr
       : (availableMonths[availableMonths.length - 1] || currentMonthStr);
 
-    const selectedMonth = filtersCollDraft.month;
-    const setSelectedMonth = (month: string) => setFiltersCollDraft(prev => ({ ...prev, month }));
-    const filterPerson = filtersCollDraft.person;
-    const setFilterPerson = (person: string) => setFiltersCollDraft(prev => ({ ...prev, person }));
+    const toggleCollectionMonthFilter = (month: string) => setFiltersCollDraft((prev: any) => {
+      const selected = Array.isArray(prev.month) ? prev.month : [prev.month || 'all'];
+      if (month === 'all') return { ...prev, month: selected.includes('all') ? [] : ['all'] };
+      const base = selected.includes('all') ? [] : selected;
+      const next = base.includes(month) ? base.filter((value: string) => value !== month) : [...base, month];
+      return { ...prev, month: next };
+    });
+    const toggleCollectionPersonFilter = (person: string) => setFiltersCollDraft((prev: any) => {
+      const selected = Array.isArray(prev.person) ? prev.person : [prev.person || 'all'];
+      if (person === 'all') return { ...prev, person: selected.includes('all') ? [] : ['all'] };
+      const base = selected.includes('all') ? [] : selected;
+      const next = base.includes(person) ? base.filter((value: string) => value !== person) : [...base, person];
+      return { ...prev, person: next };
+    });
     const filterStatus = filtersCollDraft.status;
     const setFilterStatus = (status: string) => setFiltersCollDraft(prev => ({ ...prev, status }));
+    const hasCollectionFilters = (value: any) => {
+      const months = Array.isArray(value.month) ? value.month : [value.month];
+      const people = Array.isArray(value.person) ? value.person : [value.person];
+      return months.length !== 1 || months[0] !== defaultCollectionsMonth || people.length !== 1 || people[0] !== 'all' || value.status !== 'all' || String(value.description || '').trim() !== '';
+    };
+    const resetCollectionFilters = () => {
+      const reset = { month: [defaultCollectionsMonth], person: ['all'], status: 'all', description: '' };
+      setFiltersColl(reset);
+      setFiltersCollDraft(reset);
+    };
 
     useEffect(() => {
-      if (filtersColl.month === currentMonthStr && defaultCollectionsMonth !== currentMonthStr) {
-        setFiltersColl(prev => prev.month === currentMonthStr ? { ...prev, month: defaultCollectionsMonth } : prev);
-        setFiltersCollDraft(prev => prev.month === currentMonthStr ? { ...prev, month: defaultCollectionsMonth } : prev);
+      const isDefaultMonth = (value: any) => Array.isArray(value) && value.length === 1 && value[0] === currentMonthStr;
+      if (isDefaultMonth(filtersColl.month) && defaultCollectionsMonth !== currentMonthStr) {
+        setFiltersColl(prev => isDefaultMonth(prev.month) ? { ...prev, month: [defaultCollectionsMonth] } : prev);
+        setFiltersCollDraft((prev: any) => isDefaultMonth(prev.month) ? { ...prev, month: [defaultCollectionsMonth] } : prev);
       }
     }, [filtersColl.month, currentMonthStr, defaultCollectionsMonth]);
 
@@ -2225,7 +2246,8 @@ export default function FinanceApp() {
         const d = parseLocalDate(tx.date);
         if (isNaN(d.getTime())) return false;
         const txMonthStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-        if (filtersColl.month !== 'all' && txMonthStr !== filtersColl.month) return false;
+        const selectedMonths = Array.isArray(filtersColl.month) ? filtersColl.month : [filtersColl.month || 'all'];
+        if (!selectedMonths.includes('all') && !selectedMonths.includes(txMonthStr)) return false;
         const descriptionQuery = filtersColl.description.trim().toLocaleLowerCase('pt-BR');
         if (descriptionQuery && !String(tx.desc || '').toLocaleLowerCase('pt-BR').includes(descriptionQuery)) return false;
         return true;
@@ -2268,8 +2290,12 @@ export default function FinanceApp() {
       }
     });
 
-    const allPeopleNames = Object.keys(debtsByPerson).sort();
-    const peopleToRender = allPeopleNames.filter(name => filtersColl.person === 'all' || name === filtersColl.person);
+    const allPeopleNames = Array.from(new Set((transactions || []).filter((tx: any) => !tx?.isCardPaymentEntry).flatMap((tx: any) => [
+      ...(Array.isArray(tx?.splits) ? tx.splits.map((split: any) => String(split?.name || '').trim()).filter(Boolean) : []),
+      ...(tx?.type === 'expense' && (parseFloat(tx?.myAmount) || 0) > 0 ? ['Eu'] : [])
+    ]))).sort((a: string, b: string) => a.localeCompare(b, 'pt-BR'));
+    const selectedPeople = Array.isArray(filtersColl.person) ? filtersColl.person : [filtersColl.person || 'all'];
+    const peopleToRender = Object.keys(debtsByPerson).filter(name => selectedPeople.includes('all') || selectedPeople.includes(name));
 
     const openCollectionPayment = (name: string, items: any[]) => {
       const today = new Date();
@@ -2452,6 +2478,7 @@ export default function FinanceApp() {
           {(!personSettlementEnabled || activeCollectionsView === 'collections') && <div className="flex items-center gap-2">
             <button type="button" onClick={() => setCollectionSortDirection(direction => direction === 'asc' ? 'desc' : 'asc')} className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">{collectionSortDirection === 'asc' ? <Icons.ChevronUp size={15} /> : <Icons.ChevronDown size={15} />}<span>{collectionSortDirection === 'asc' ? 'Mais antigas' : 'Mais recentes'}</span></button>
             <button type="button" onClick={() => setFiltersExpanded(open => !open)} className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"><Icons.Filter size={14} /> Filtros</button>
+            {(hasCollectionFilters(filtersColl) || hasCollectionFilters(filtersCollDraft)) && <button type="button" onClick={resetCollectionFilters} className="rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors dark:bg-blue-900/30 dark:text-blue-300">Limpar Filtros</button>}
           </div>}
         </div>
 
@@ -2479,21 +2506,28 @@ export default function FinanceApp() {
         {(!personSettlementEnabled || activeCollectionsView === 'collections') && <>
         {filtersExpanded && <div className="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm mb-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
-            <label className="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">Mês</label>
-            <select value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)} className="w-full bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-100 py-2 px-3 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
-              <option value="all">Todos os Meses</option>
-              {availableMonths.map(month => {
-                  const [y, m] = (month as string).split('-');
-                  return <option key={month as string} value={month as string}>{`${m}/${y}`}</option>
-              })}
-            </select>
+            <label className="mb-1 block text-xs font-bold text-gray-600 dark:text-gray-300">Meses</label>
+            <div className="max-h-44 space-y-2 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2 dark:border-gray-600 dark:bg-gray-700">
+              {[
+                { value: 'all', label: 'Todos os meses' },
+                ...availableMonths.slice().reverse().map(month => { const [y, m] = month.split('-'); return { value: month, label: `${m}/${y}` }; })
+              ].map(option => <label key={option.value} className="flex cursor-pointer items-center gap-2 text-sm text-gray-700 dark:text-gray-100">
+                <input type="checkbox" checked={(Array.isArray(filtersCollDraft.month) ? filtersCollDraft.month : [filtersCollDraft.month]).includes(option.value)} onChange={() => toggleCollectionMonthFilter(option.value)} className="h-4 w-4 rounded text-blue-600" />
+                <span>{option.label}</span>
+              </label>)}
+            </div>
           </div>
           <div>
-            <label className="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">Pessoa</label>
-            <select value={filterPerson} onChange={(e) => setFilterPerson(e.target.value)} className="w-full bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-100 py-2 px-3 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
-              <option value="all">Todas as Pessoas</option>
-              {allPeopleNames.map(name => <option key={name} value={name}>{name}</option>)}
-            </select>
+            <label className="mb-1 block text-xs font-bold text-gray-600 dark:text-gray-300">Pessoas</label>
+            <div className="max-h-44 space-y-2 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2 dark:border-gray-600 dark:bg-gray-700">
+              {[
+                { value: 'all', label: 'Todas as pessoas' },
+                ...allPeopleNames.map(name => ({ value: name, label: name }))
+              ].map(option => <label key={option.value} className="flex cursor-pointer items-center gap-2 text-sm text-gray-700 dark:text-gray-100">
+                <input type="checkbox" checked={(Array.isArray(filtersCollDraft.person) ? filtersCollDraft.person : [filtersCollDraft.person]).includes(option.value)} onChange={() => toggleCollectionPersonFilter(option.value)} className="h-4 w-4 rounded text-blue-600" />
+                <span>{option.label}</span>
+              </label>)}
+            </div>
           </div>
           <div>
             <label className="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">Status</label>
