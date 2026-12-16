@@ -1547,7 +1547,7 @@ export default function FinanceApp() {
     const [isSaving, setIsSaving] = useState(false);
     const categoryOptions = categories.filter((item: any) => item.type === txType && !item.archived && !item.parentCategoryId).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
     const selectedCategory = categoryOptions.find((item: any) => item.name === category);
-    const subcategoryOptions = categories.filter((item: any) => item.parentCategoryId === selectedCategory?.id && (!item.archived || item.name === subcategory)).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+    const subcategoryOptions = selectedCategory ? categories.filter((item: any) => item.parentCategoryId === selectedCategory.id && !item.archived).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR')) : [];
     const selectedLeafCategory = subcategoryOptions.find((item: any) => item.name === subcategory) || selectedCategory;
     const categoryData = {
       category: selectedLeafCategory?.name || category,
@@ -1912,7 +1912,7 @@ export default function FinanceApp() {
               <option value="">Selecione uma categoria</option>
               {categoryOptions.map((option: any) => <option key={option.id} value={option.name}>{option.name}{option.systemKey === 'sales' ? ' • Categoria especial de vendas' : ''}</option>)}
             </select>
-            {subcategoryOptions.length > 0 && <select value={subcategory} onChange={e => setSubcategory(e.target.value)} className="mt-2 w-full rounded-lg border border-gray-300 bg-white p-3 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
+            {selectedCategory && subcategoryOptions.length > 0 && <select value={subcategory} onChange={e => setSubcategory(e.target.value)} className="mt-2 w-full rounded-lg border border-gray-300 bg-white p-3 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
               <option value="">Sem subcategoria</option>
               {subcategoryOptions.map((option: any) => <option key={option.id} value={option.name}>{option.name}</option>)}
             </select>}
