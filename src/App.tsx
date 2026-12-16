@@ -508,6 +508,7 @@ export default function FinanceApp() {
   // --- Estados de Memória (Persistência dos Filtros nas Abas) ---
   const currentMonthStr = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
   const [filtersColl, setFiltersColl] = useState({ month: [currentMonthStr], person: ['all'], status: 'all', description: '' });
+  const [collectionSortDirection, setCollectionSortDirection] = useState<'asc' | 'desc'>('asc');
   const filtersCollDraftRef = useRef({ month: [currentMonthStr], person: ['all'], status: 'all', description: '' });
   const defaultHistoryFilters = { dateBasis: 'invoice', dateMode: 'month', month: 'all', exactDate: '', type: 'all', person: 'all', methodId: 'all', unpaidOnly: true, description: '' };
   const [filtersHist, setFiltersHist] = useState(defaultHistoryFilters);
@@ -2114,7 +2115,6 @@ export default function FinanceApp() {
     const [collectionPaymentAccountId, setCollectionPaymentAccountId] = useState('');
     const [collectionPaymentDate, setCollectionPaymentDate] = useState('');
     const [selectedCollectionItems, setSelectedCollectionItems] = useState<Record<string, boolean>>({});
-    const [collectionSortDirection, setCollectionSortDirection] = useState<'asc' | 'desc'>('asc');
     const [filtersExpanded, setFiltersExpanded] = useState(false);
     const [, forceDraftRender] = useState(0);
     const filtersCollDraft = filtersCollDraftRef.current;
