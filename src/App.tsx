@@ -5219,11 +5219,17 @@ export default function FinanceApp() {
               {categoryMessage && <p role="status" className="mb-3 rounded-lg bg-blue-50 p-2 text-xs text-blue-800 dark:bg-blue-900/30 dark:text-blue-200">{categoryMessage}</p>}
               <div className="space-y-2">
                 {['expense', 'income'].map(type => {
-                  const rows = categories.filter((category: any) => category.type === type && (showArchivedCategories || !category.archived)).sort((a: any, b: any) => Number(Boolean(a.parentCategoryId)) - Number(Boolean(b.parentCategoryId)) || String(a.name).localeCompare(String(b.name), 'pt-BR'));
+                  const visibleCategories = categories.filter((category: any) => category.type === type && (showArchivedCategories || !category.archived));
+                  const compareCategoryNames = (a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR', { sensitivity: 'base' });
+                  const parentCategories = visibleCategories.filter((category: any) => !category.parentCategoryId).sort(compareCategoryNames);
+                  const rows = parentCategories.flatMap((parent: any) => [
+                    parent,
+                    ...visibleCategories.filter((category: any) => category.parentCategoryId === parent.id).sort(compareCategoryNames)
+                  ]);
                   return <section key={type}>
                     <h4 className="mb-2 mt-4 text-xs font-bold uppercase text-gray-500 dark:text-gray-400">{type === 'expense' ? 'Despesas' : 'Receitas'}</h4>
                     {rows.length === 0 && <p className="text-xs text-gray-400">Nenhuma categoria.</p>}
-                    {rows.map((category: any) => <div key={category.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-100 p-3 dark:border-gray-700">
+                    {rows.map((category: any) => <div key={category.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-100 p-3 dark:border-gray-700 ${category.parentCategoryId ? 'ml-4 border-l-2 border-l-blue-300 dark:border-l-blue-700' : ''}` }>
                       <div className="min-w-0">
                         <p className="break-words text-sm font-semibold text-gray-800 dark:text-gray-100">{category.parentCategoryId ? <span className="mr-1 text-gray-400">↳</span> : null}{category.name}{category.parentCategoryId ? <span className="ml-1 text-[10px] font-normal text-gray-500 dark:text-gray-400">• {categories.find((item: any) => item.id === category.parentCategoryId)?.name}</span> : null}{category.archived ? <span className="ml-2 text-[10px] font-medium text-amber-600 dark:text-amber-300">Arquivada</span> : null}</p>
                         {category.systemKey === 'sales' ? <p className="mt-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">★ Categoria especial de vendas • não pode ser excluída ou arquivada</p> : <p className="mt-0.5 text-[10px] text-gray-500 dark:text-gray-400">{categoryUsageCount(category)} lançamento(s) vinculado(s)</p>}
