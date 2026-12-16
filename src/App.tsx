@@ -509,6 +509,7 @@ export default function FinanceApp() {
   const currentMonthStr = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
   const [filtersColl, setFiltersColl] = useState({ month: [currentMonthStr], person: ['all'], status: 'all', description: '' });
   const [collectionSortDirection, setCollectionSortDirection] = useState<'asc' | 'desc'>('asc');
+  const [invoiceSortDirection, setInvoiceSortDirection] = useState<'asc' | 'desc'>('asc');
   const filtersCollDraftRef = useRef({ month: [currentMonthStr], person: ['all'], status: 'all', description: '' });
   const defaultHistoryFilters = { dateBasis: 'invoice', dateMode: 'month', month: 'all', exactDate: '', type: 'all', person: 'all', methodId: 'all', unpaidOnly: true, description: '' };
   const [filtersHist, setFiltersHist] = useState(defaultHistoryFilters);
@@ -3835,7 +3836,6 @@ export default function FinanceApp() {
 
   const History = () => {
     const [historyView, setHistoryView] = useState('invoices');
-    const [invoiceSortDirection, setInvoiceSortDirection] = useState<'asc' | 'desc'>('asc');
     const [managerFilters, setManagerFilters] = useState({ dateMode: 'invoice', dateGranularity: 'month', month: 'all', exactDate: '', type: 'all', status: 'all', methodId: 'all', category: 'all', person: 'all', search: '' });
     const [expandedManagerGroups, setExpandedManagerGroups] = useState<string[]>([]);
     const [editingTx, setEditingTx] = useState<any>(null);
