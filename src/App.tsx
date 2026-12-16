@@ -2219,6 +2219,16 @@ export default function FinanceApp() {
     });
     const filterStatus = filtersCollDraft.status;
     const setFilterStatus = (status: string) => setFiltersCollDraft(prev => ({ ...prev, status }));
+    const hasCollectionFilters = (value: any) => {
+      const months = Array.isArray(value.month) ? value.month : [value.month];
+      const people = Array.isArray(value.person) ? value.person : [value.person];
+      return months.length !== 1 || months[0] !== defaultCollectionsMonth || people.length !== 1 || people[0] !== 'all' || value.status !== 'all' || String(value.description || '').trim() !== '';
+    };
+    const resetCollectionFilters = () => {
+      const reset = { month: [defaultCollectionsMonth], person: ['all'], status: 'all', description: '' };
+      setFiltersColl(reset);
+      setFiltersCollDraft(reset);
+    };
 
     useEffect(() => {
       const isDefaultMonth = (value: any) => Array.isArray(value) && value.length === 1 && value[0] === currentMonthStr;
@@ -2468,6 +2478,7 @@ export default function FinanceApp() {
           {(!personSettlementEnabled || activeCollectionsView === 'collections') && <div className="flex items-center gap-2">
             <button type="button" onClick={() => setCollectionSortDirection(direction => direction === 'asc' ? 'desc' : 'asc')} className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">{collectionSortDirection === 'asc' ? <Icons.ChevronUp size={15} /> : <Icons.ChevronDown size={15} />}<span>{collectionSortDirection === 'asc' ? 'Mais antigas' : 'Mais recentes'}</span></button>
             <button type="button" onClick={() => setFiltersExpanded(open => !open)} className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"><Icons.Filter size={14} /> Filtros</button>
+            {(hasCollectionFilters(filtersColl) || hasCollectionFilters(filtersCollDraft)) && <button type="button" onClick={resetCollectionFilters} className="rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors dark:bg-blue-900/30 dark:text-blue-300">Limpar Filtros</button>}
           </div>}
         </div>
 
