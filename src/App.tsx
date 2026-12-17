@@ -1578,6 +1578,12 @@ export default function FinanceApp() {
     const selectedExpenseCardId = isPayingBillWithCard ? billCreditCardId : methodId;
     const selectedExpenseCard = cards.find((card: any) => card.id === selectedExpenseCardId) || null;
     const defaultCreditCardId = creditCards[0]?.id || '';
+    const isValidDateInput = (value: any) => {
+      const dateValue = String(value || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) return false;
+      const parsedDate = new Date(dateValue + 'T12:00:00');
+      return !isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === dateValue;
+    };
 
     useEffect(() => {
       if (!incomeAccountId && defaultBankAccountId) setIncomeAccountId(defaultBankAccountId);
@@ -1588,6 +1594,10 @@ export default function FinanceApp() {
     }, [isPayingBillWithCard, billCreditCardId, defaultCreditCardId]);
 
     useEffect(() => {
+      if (!isValidDateInput(purchaseDate)) {
+        setFirstInstallmentDate('');
+        return;
+      }
       if (txType === 'income' || methodId === 'pix' || cards.length === 0) {
         setFirstInstallmentDate(purchaseDate);
         return;
@@ -1596,15 +1606,19 @@ export default function FinanceApp() {
       if (!cardId) { setFirstInstallmentDate(purchaseDate); return; }
       const card = cards.find(c => c.id === cardId);
       if (card && (card.limit || 0) > 0) {
-        const pDate = new Date(purchaseDate + 'T12:00:00'); 
+        const pDate = new Date(purchaseDate + 'T12:00:00');
+        const closingDay = Number(card.closingDay);
+        const dueDay = Number(card.dueDay);
+        if (!Number.isInteger(closingDay) || closingDay < 1 || closingDay > 31 || !Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
+          setFirstInstallmentDate(purchaseDate);
+          return;
+        }
         let targetMonth = pDate.getMonth();
-        let targetYear = pDate.getFullYear();
-        const pd = pDate.getDate();
-        const cd = parseInt(card.closingDay);
-        const dd = parseInt(card.dueDay);
-        if (pd >= cd) targetMonth += 1;
-        if (dd < cd) targetMonth += 1;
-        const firstDate = new Date(targetYear, targetMonth, dd);
+        const targetYear = pDate.getFullYear();
+        const purchaseDay = pDate.getDate();
+        if (purchaseDay >= closingDay) targetMonth += 1;
+        if (dueDay < closingDay) targetMonth += 1;
+        const firstDate = new Date(targetYear, targetMonth, dueDay);
         setFirstInstallmentDate(firstDate.toISOString().split('T')[0]);
       } else {
         setFirstInstallmentDate(purchaseDate);
@@ -1675,6 +1689,11 @@ export default function FinanceApp() {
       e.preventDefault();
       if (!user) return;
       if (!desc || !amount) { setErrorMsg("Preencha descrição e valor total."); return; }
+      if (!isValidDateInput(purchaseDate)) { setErrorMsg("Informe uma data de compra válida."); return; }
+      if (txType === 'expense' && selectedExpenseCard && (parseFloat(selectedExpenseCard.limit) || 0) > 0 && !isValidDateInput(firstInstallmentDate)) {
+        setErrorMsg("Informe uma data válida para o vencimento da primeira parcela.");
+        return;
+      }
       
       if (txType === 'income' && isSaleCategory) {
         if (!saleBuyers.length || saleBuyers.some(buyer => !String(buyer.name || '').trim())) {
