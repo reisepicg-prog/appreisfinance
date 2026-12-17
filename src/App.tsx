@@ -3870,7 +3870,7 @@ export default function FinanceApp() {
     const [managerFilters, setManagerFilters] = useState({ dateMode: 'invoice', dateGranularity: 'month', month: 'all', exactDate: '', type: 'all', status: 'all', methodId: 'all', category: 'all', person: 'all', search: '' });
     const [expandedManagerGroups, setExpandedManagerGroups] = useState<string[]>([]);
     const [editingTx, setEditingTx] = useState<any>(null);
-    const [editForm, setEditForm] = useState<any>({ desc: '', totalAmount: '', date: '', category: '', subcategory: '', observation: '' });
+    const [editForm, setEditForm] = useState<any>({ desc: '', totalAmount: '', date: '', category: '', subcategory: '', observation: '', methodId: 'pix' });
     const [editSplits, setEditSplits] = useState<any[]>([]);
     const [editHasSplits, setEditHasSplits] = useState(false);
     const [editSaleBuyers, setEditSaleBuyers] = useState<any[]>([]);
@@ -4264,6 +4264,7 @@ export default function FinanceApp() {
         category: txParentCategory?.name || tx.parentCategory || tx.category || '',
         subcategory: txLeafCategory?.parentCategoryId ? txLeafCategory.name : (tx.subcategory || ''),
         observation: tx.observation || '',
+        methodId: tx.methodId || cards.find((card: any) => card.id === tx.methodId || card.name === tx.method)?.id || 'pix',
         isPersonSettlement: Boolean(tx.isPersonSettlement),
         settlementPerson: tx.settlementPerson || ''
       });
@@ -4449,6 +4450,15 @@ export default function FinanceApp() {
             settlementPaid: !personSettlementEnabled ? Boolean(t.settlementPaid) : (editForm.isPersonSettlement && String(editForm.settlementPerson || '').trim() === String(t.settlementPerson || '').trim() ? Boolean(t.settlementPaid) : false),
             splits: updatedSplits
           };
+          if (editingTx.type === 'expense' && !editingTx.isCardPaidExpense && !editingTx.isCardPaymentEntry) {
+            const originalMethodId = editingTx.methodId || cards.find((card: any) => card.name === editingTx.method)?.id || 'pix';
+            const nextMethodId = editForm.methodId || 'pix';
+            if (String(nextMethodId) !== String(originalMethodId)) {
+              const selectedCard = cards.find((card: any) => card.id === nextMethodId);
+              changes.methodId = nextMethodId;
+              changes.method = nextMethodId === 'pix' ? 'Pix/Débito' : (selectedCard?.name || editingTx.method || 'Pix/Débito');
+            }
+          }
           if (editingTx.type === 'income' && isSaleIncome) {
             changes.saleBuyers = cleanedBuyers.map(({ displayAmount, ...buyer }: any) => ({ name: buyer.name, amount: buyer.amount }));
             changes.buyerName = cleanedBuyers.map((buyer: any) => buyer.name).join(', ');
@@ -4993,6 +5003,17 @@ export default function FinanceApp() {
                       <div>
                         <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Data</label>
                         <input type="date" value={editForm.date} onChange={e => setEditForm({ ...editForm, date: e.target.value })} className="w-full rounded-lg border border-gray-300 bg-white p-2.5 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100" required />
+                      </div>
+                    )}
+                    {editingTx.type === 'expense' && !editingTx.isCardPaidExpense && !editingTx.isCardPaymentEntry && (
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Forma de Pagamento / Conta</label>
+                        <select value={editForm.methodId || 'pix'} onChange={e => setEditForm({ ...editForm, methodId: e.target.value })} className="w-full rounded-lg border border-gray-300 bg-white p-2.5 text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
+                          <option value="pix">Pix / Débito / Dinheiro</option>
+                          <optgroup label="Minhas Contas e Cartões">
+                            {cards.filter((card: any) => !card.archived || card.id === editingTx.methodId).map((card: any) => <option key={card.id} value={card.id}>{card.name}{card.archived ? ' (Arquivado)' : ''}</option>)}
+                          </optgroup>
+                        </select>
                       </div>
                     )}
                     <div className="sm:col-span-2">
