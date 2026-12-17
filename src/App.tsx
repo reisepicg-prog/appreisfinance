@@ -1104,7 +1104,7 @@ export default function FinanceApp() {
   const CardsManagement = () => {
     const [isAdding, setIsAdding] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
-    const [cardForm, setCardForm] = useState({ name: '', brand: 'Conta/Pix', closingDay: '', dueDay: '', limit: 0, cashbackPct: 0, obs: '', pixKey: '', isDefaultPix: false, isDefaultAccount: false, openingBalance: 0 });
+    const [cardForm, setCardForm] = useState({ name: '', brand: 'Conta/Pix', closingDay: '', dueDay: '', limit: 0, cashbackPct: 0, obs: '', pixKey: '', isDefaultPix: false, isDefaultAccount: false, isDefaultPayment: false, openingBalance: 0 });
     const [displayLimit, setDisplayLimit] = useState('');
     const [displayOpeningBalance, setDisplayOpeningBalance] = useState('');
     const [selectedPixCard, setSelectedPixCard] = useState<any>(null);
@@ -1125,12 +1125,18 @@ export default function FinanceApp() {
           limit: cardForm.brand === 'Conta/Pix' ? 0 : (parseCurrencyToNumber(displayLimit, currencyMaskEnabled) || 0), cashbackPct: parseFloat(cardForm.cashbackPct as any) || 0,
           obs: cardForm.obs || '', pixKey: cardForm.pixKey || '', isDefaultPix: cardForm.isDefaultPix,
           isDefaultAccount: cardForm.brand === 'Conta/Pix' && cardForm.isDefaultAccount,
+          isDefaultPayment: Boolean(cardForm.isDefaultPayment),
           openingBalance: cardForm.brand === 'Conta/Pix' ? parseCurrencyToNumber(displayOpeningBalance, currencyMaskEnabled) : 0
         };
 
         if (cardData.isDefaultAccount) {
            const others = cards.filter(c => c.isDefaultAccount && c.id !== editingId);
            for (const account of others) await updateDoc(doc(db, 'users', user.uid, 'cards', account.id), { isDefaultAccount: false });
+        }
+
+        if (cardData.isDefaultPayment) {
+           const others = cards.filter(c => c.isDefaultPayment && c.id !== editingId);
+           await Promise.all(others.map(card => updateDoc(doc(db, 'users', user.uid, 'cards', card.id), { isDefaultPayment: false })));
         }
 
         if (cardData.isDefaultPix) {
@@ -1147,7 +1153,7 @@ export default function FinanceApp() {
         }
 
         setIsAdding(false); setEditingId(null); setDisplayLimit(''); setDisplayOpeningBalance('');
-        setCardForm({ name: '', brand: 'Conta/Pix', closingDay: '', dueDay: '', limit: 0, cashbackPct: 0, obs: '', pixKey: '', isDefaultPix: false, isDefaultAccount: false, openingBalance: 0 });
+        setCardForm({ name: '', brand: 'Conta/Pix', closingDay: '', dueDay: '', limit: 0, cashbackPct: 0, obs: '', pixKey: '', isDefaultPix: false, isDefaultAccount: false, isDefaultPayment: false, openingBalance: 0 });
       } catch (err) { console.error(err); }
     };
 
@@ -1189,7 +1195,8 @@ export default function FinanceApp() {
           archivedAt: archiveDate,
           archiveReason: reason,
           isDefaultAccount: false,
-          isDefaultPix: false
+          isDefaultPix: false,
+          isDefaultPayment: false
         });
         if (selectedCardId === archiveTarget.id) setSelectedCardId(null);
         setArchiveTarget(null);
@@ -1214,7 +1221,7 @@ export default function FinanceApp() {
        setEditingId(c.id);
        setCardForm({
           name: c.name || '', brand: c.brand || 'Conta/Pix', closingDay: c.closingDay || '', dueDay: c.dueDay || '',
-          limit: c.limit || 0, cashbackPct: c.cashbackPct || 0, obs: c.obs || '', pixKey: c.pixKey || '', isDefaultPix: c.isDefaultPix || false, isDefaultAccount: c.isDefaultAccount || false, openingBalance: c.openingBalance || 0
+          limit: c.limit || 0, cashbackPct: c.cashbackPct || 0, obs: c.obs || '', pixKey: c.pixKey || '', isDefaultPix: c.isDefaultPix || false, isDefaultAccount: c.isDefaultAccount || false, isDefaultPayment: c.isDefaultPayment || false, openingBalance: c.openingBalance || 0
        });
        setDisplayLimit(formatCurrencyValueForEntry(c.limit || 0, currencyMaskEnabled));
        setDisplayOpeningBalance(formatCurrencyValueForEntry(c.openingBalance || 0, currencyMaskEnabled));
@@ -1224,7 +1231,7 @@ export default function FinanceApp() {
 
     const cancelEdit = () => {
        setIsAdding(false); setEditingId(null); setDisplayLimit(''); setDisplayOpeningBalance('');
-       setCardForm({ name: '', brand: 'Conta/Pix', closingDay: '', dueDay: '', limit: 0, cashbackPct: 0, obs: '', pixKey: '', isDefaultPix: false, isDefaultAccount: false, openingBalance: 0 });
+       setCardForm({ name: '', brand: 'Conta/Pix', closingDay: '', dueDay: '', limit: 0, cashbackPct: 0, obs: '', pixKey: '', isDefaultPix: false, isDefaultAccount: false, isDefaultPayment: false, openingBalance: 0 });
     };
 
     const sortedCards = cards
@@ -1334,6 +1341,10 @@ export default function FinanceApp() {
                   </label>
                 </div>
               )}
+              <label className="col-span-2 flex cursor-pointer items-center gap-2 rounded-lg bg-blue-50 p-3 text-sm text-gray-700 dark:bg-blue-900/20 dark:text-gray-200">
+                <input type="checkbox" checked={cardForm.isDefaultPayment} onChange={e => setCardForm({ ...cardForm, isDefaultPayment: e.target.checked })} className="h-4 w-4 rounded text-blue-600" />
+                Forma de pagamento padrão para novas despesas
+              </label>
               <div>
                 <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Dia Fechamento</label>
                 <input type="number" min="1" max="31" value={cardForm.closingDay} onChange={e => setCardForm({...cardForm, closingDay: e.target.value})} placeholder="Opcional" className="w-full p-2.5 bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 text-gray-800 dark:text-gray-100" />
@@ -1399,6 +1410,7 @@ export default function FinanceApp() {
                   <p className="mt-0.5 text-xl font-extrabold text-gray-900 dark:text-gray-100">R$ {formatBRL(isCard ? availableLimit : currentAccountBalance)}</p>
                   <div className="mt-3 flex min-h-5 flex-wrap gap-1.5">
                     {c.isDefaultAccount && c.brand === 'Conta/Pix' && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">Conta Padrão</span>}
+                    {c.isDefaultPayment && !c.archived && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">Forma padrão</span>}
                     {c.isDefaultPix && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">Pix Padrão</span>}
                   </div>
                 </button>
@@ -1533,7 +1545,7 @@ export default function FinanceApp() {
 
     const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().split('T')[0]);
     const [firstInstallmentDate, setFirstInstallmentDate] = useState(new Date().toISOString().split('T')[0]);
-    const [methodId, setMethodId] = useState('pix');
+    const [methodId, setMethodId] = useState(() => cards.find((card: any) => !card.archived && card.isDefaultPayment)?.id || 'pix');
     const [billCreditCardId, setBillCreditCardId] = useState('');
     const [installments, setInstallments] = useState(1);
     const [expenseType, setExpenseType] = useState('installment');
