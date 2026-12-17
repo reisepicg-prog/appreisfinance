@@ -4253,6 +4253,8 @@ export default function FinanceApp() {
     };
 
     const openEditModal = (tx: any) => {
+      if (tx.status === 'paid') return;
+      setEditError('');
       setEditingTx(tx);
       const editAmount = Number(tx.totalAmount);
       const txLeafCategory = categories.find((item: any) => item.id === tx.categoryId) || categories.find((item: any) => item.name === tx.category) || null;
@@ -4353,6 +4355,11 @@ export default function FinanceApp() {
       e.preventDefault();
       if (!user || !editingTx) return;
       setEditError('');
+      const latestEditingTx = transactions.find((tx: any) => tx.id === editingTx.id) || editingTx;
+      if (latestEditingTx.status === 'paid') {
+        setEditError('Este lançamento está efetivado. Reabra-o antes de editar.');
+        return;
+      }
       const parsedTotal = parseCurrencyToNumber(editForm.totalAmount, currencyMaskEnabled) || 0;
       const newTotal = Math.round((parsedTotal + Number.EPSILON) * 100) / 100;
       const isExpenseWithSplits = editingTx.type === 'expense' && editHasSplits;
