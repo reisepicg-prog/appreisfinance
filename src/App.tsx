@@ -1839,6 +1839,7 @@ export default function FinanceApp() {
             const newTx = {
               type: txType, desc: desc + suffix, ...categoryData, buyerName: isSaleCategory ? saleBuyers.map(buyer => String(buyer.name || '').trim()).join(', ') : '', saleBuyers: isSaleCategory ? saleBuyers.map(buyer => ({ name: String(buyer.name || '').trim(), amount: parseFloat(buyer.amount) || 0 })) : [], isSaleReceivable: installmentIsReceivable, observation: observation.trim(), totalAmount: instTotalAmt, myAmount: instMyAmt, purchaseDate: purchaseDate,
               date: formattedDate, method: cardName, methodId: finalMethodId, splits: instSplits, groupId, status: initialStatus,
+              paymentDate: initialStatus === 'paid' && txType === 'income' ? formattedDate : '',
               settlementAccountId: initialStatus === 'paid' && txType === 'income' ? incomeAccountId : '',
               isPersonSettlement: txType === 'expense' && personSettlementEnabled && includeInPersonSettlement,
               settlementPerson: txType === 'expense' && personSettlementEnabled && includeInPersonSettlement ? settlementPersonName.trim() : '',
@@ -4016,20 +4017,60 @@ export default function FinanceApp() {
     });
 
     const managerBaseTransactions = (transactions || []).filter(tx => !tx?.isCardPaymentEntry);
-    const managerAvailableMonths = Array.from(new Set(managerBaseTransactions.map((tx: any) => {
-      const dateValue = managerFilters.dateMode === 'purchase' ? (tx.purchaseDate || tx.date) : (tx.date || tx.purchaseDate);
-      return String(dateValue || '').slice(0, 7);
-    }))).filter(Boolean).sort().reverse();
-    const managerAvailableCategories = Array.from(new Set(managerBaseTransactions.map((tx: any) => String(tx?.category || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
-    const managerAvailableMethods = Array.from(new Map(managerBaseTransactions.map((tx: any) => [String(tx?.methodId || 'pix'), String(tx?.method || 'Pix/Conta')])).entries()).sort((a: any, b: any) => a[1].localeCompare(b[1], 'pt-BR', { sensitivity: 'base' }));
-    const managerAvailablePeople = Array.from(new Set(managerBaseTransactions.flatMap((tx: any) => [
+    const managerEffectiveTransactions = managerBaseTransactions.flatMap((tx: any) => {
+      const movements: any[] = [];
+      const saleHasReceivableParts = tx.type === 'income' && (tx.splits || []).some((split: any) => split?.isSaleReceivable);
+      const paymentDate = String(tx.paymentDate || (tx.isCardPaidExpense ? (tx.purchaseDate || tx.date || '') : (tx.type === 'income' && tx.status === 'paid' && !saleHasReceivableParts ? (tx.date || '') : '')));
+      if (tx.status === 'paid' && paymentDate && !saleHasReceivableParts) {
+        movements.push({ ...tx, effectiveMovement: true, effectiveMovementKind: 'transaction', effectiveDate: paymentDate });
+      }
+      (tx.splits || []).forEach((split: any, index: number) => {
+        const receivedDate = String(split?.receivedDate || '');
+        const amount = Number(split?.amount) || 0;
+        if (!split?.paid || !receivedDate || amount <= 0) return;
+        const isExpenseReimbursement = tx.type === 'expense' && !split.isSaleReceivable;
+        const receivedAccount = cards.find((card: any) => card.id === split.receivedAccountId);
+        movements.push({
+          id: `effective-split-${tx.id}-${index}`,
+          groupId: `effective-split-${tx.id}-${index}`,
+          type: 'income',
+          desc: isExpenseReimbursement ? `Reembolso de ${tx.desc || 'despesa'} • ${split.name || 'Pessoa'}` : `Recebimento de ${tx.desc || 'venda'} • ${split.name || 'Comprador'}`,
+          category: isExpenseReimbursement ? 'Reembolso de terceiros' : (tx.category || 'Vendas'),
+          method: receivedAccount?.name || tx.method || 'Pix/Conta',
+          methodId: split.receivedAccountId || tx.methodId || 'pix',
+          totalAmount: amount,
+          myAmount: amount,
+          date: receivedDate,
+          purchaseDate: receivedDate,
+          paymentDate: receivedDate,
+          status: 'paid',
+          buyerName: split.name || '',
+          splits: [],
+          saleBuyers: [],
+          effectiveMovement: true,
+          effectiveMovementKind: 'split',
+          effectiveDate: receivedDate,
+          sourceType: tx.type,
+          sourceDescription: tx.desc || 'Lançamento'
+        });
+      });
+      return movements;
+    });
+    const managerDateTransactions = managerFilters.dateMode === 'effective' ? managerEffectiveTransactions : managerBaseTransactions;
+    const getManagerDateValue = (tx: any, mode: string) => String(mode === 'effective' ? (tx.effectiveDate || '') : mode === 'purchase' ? (tx.purchaseDate || tx.date || '') : (tx.date || tx.purchaseDate || ''));
+    const managerAvailableMonths = Array.from(new Set(managerDateTransactions.map((tx: any) => getManagerDateValue(tx, managerFilters.dateMode).slice(0, 7))))
+      .filter(Boolean).sort().reverse();
+    const managerAvailableCategories = Array.from(new Set(managerDateTransactions.map((tx: any) => String(tx?.category || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
+    const managerAvailableMethods = Array.from(new Map(managerDateTransactions.map((tx: any) => [String(tx?.methodId || 'pix'), String(tx?.method || 'Pix/Conta')])).entries()).sort((a: any, b: any) => a[1].localeCompare(b[1], 'pt-BR', { sensitivity: 'base' }));
+    const managerAvailablePeople = Array.from(new Set(managerDateTransactions.flatMap((tx: any) => [
       ...(tx?.splits || []).map((split: any) => String(split?.name || '').trim()),
-      ...(tx?.saleBuyers || []).map((buyer: any) => String(buyer?.name || '').trim())
+      ...(tx?.saleBuyers || []).map((buyer: any) => String(buyer?.name || '').trim()),
+      String(tx?.buyerName || '').trim()
     ]).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
     const managerToday = parseLocalDate(getLocalDateString());
     const managerSearch = managerFilters.search.trim().toLocaleLowerCase('pt-BR');
-    const managerTransactions = managerBaseTransactions.filter((tx: any) => {
-      const selectedDate = String(managerFilters.dateMode === 'purchase' ? (tx.purchaseDate || tx.date || '') : (tx.date || tx.purchaseDate || ''));
+    const managerTransactions = managerDateTransactions.filter((tx: any) => {
+      const selectedDate = getManagerDateValue(tx, managerFilters.dateMode);
       if (managerFilters.dateGranularity === 'day' && managerFilters.exactDate && !selectedDate.startsWith(managerFilters.exactDate)) return false;
       if (managerFilters.dateGranularity !== 'day' && managerFilters.month !== 'all' && !selectedDate.startsWith(managerFilters.month)) return false;
       if (managerFilters.type !== 'all' && String(tx.type || '') !== managerFilters.type) return false;
@@ -4044,11 +4085,13 @@ export default function FinanceApp() {
         ];
         if (!names.some(name => name.split(',').map((part: string) => part.trim()).includes(managerFilters.person))) return false;
       }
-      if (managerFilters.status === 'paid' && tx.status !== 'paid') return false;
-      if (managerFilters.status === 'pending' && tx.status === 'paid') return false;
-      if (managerFilters.status === 'overdue') {
-        const dueDate = parseLocalDate(String(tx.date || ''));
-        if (tx.status === 'paid' || isNaN(dueDate.getTime()) || dueDate >= managerToday) return false;
+      if (managerFilters.dateMode !== 'effective') {
+        if (managerFilters.status === 'paid' && tx.status !== 'paid') return false;
+        if (managerFilters.status === 'pending' && tx.status === 'paid') return false;
+        if (managerFilters.status === 'overdue') {
+          const dueDate = parseLocalDate(String(tx.date || ''));
+          if (tx.status === 'paid' || isNaN(dueDate.getTime()) || dueDate >= managerToday) return false;
+        }
       }
       if (managerSearch) {
         const searchText = [tx.desc, tx.category, tx.method, tx.buyerName,
@@ -4082,8 +4125,8 @@ export default function FinanceApp() {
         ownAmount,
         paidCount,
         statusLabel: paidCount === group.transactions.length ? 'Pago' : paidCount > 0 ? 'Parcial' : 'Pendente',
-        sortDate: String(managerFilters.dateMode === 'purchase' ? (first.purchaseDate || first.date || '') : (last.date || last.purchaseDate || '')),
-        sortDateLabel: managerFilters.dateMode === 'purchase' ? 'Compra' : 'Lançamento / fatura'
+        sortDate: String(managerFilters.dateMode === 'effective' ? (last.effectiveDate || last.paymentDate || last.date || '') : managerFilters.dateMode === 'purchase' ? (first.purchaseDate || first.date || '') : (last.date || last.purchaseDate || '')),
+        sortDateLabel: managerFilters.dateMode === 'effective' ? 'Efetivação / recebimento' : managerFilters.dateMode === 'purchase' ? 'Compra' : 'Lançamento / fatura'
       };
     }).sort((a: any, b: any) => b.sortDate.localeCompare(a.sortDate));
     const managerExpenses = managerTransactions.filter((tx: any) => tx.type === 'expense');
@@ -4093,14 +4136,15 @@ export default function FinanceApp() {
     const managerPendingThirdParties = managerExpenses.reduce((sum: number, tx: any) => sum + (tx.splits || [])
       .filter((split: any) => !split?.paid && !split?.isSaleReceivable)
       .reduce((splitSum: number, split: any) => splitSum + (parseFloat(split?.amount) || 0), 0), 0);
+    const managerReceivedReimbursements = managerTransactions.filter((tx: any) => tx.effectiveMovementKind === 'split' && tx.sourceType === 'expense')
+      .reduce((sum: number, tx: any) => sum + (parseFloat(tx.totalAmount) || 0), 0);
     const managerIncomeTotal = managerIncome.reduce((sum: number, tx: any) => sum + (parseFloat(tx.totalAmount) || 0), 0);
+    const managerEffectiveMode = managerFilters.dateMode === 'effective';
     const updateManagerFilter = (field: string, value: string) => setManagerFilters(previous => {
       if (field === 'dateMode') {
-        const availableMonthsForBasis = Array.from(new Set(managerBaseTransactions.map((tx: any) => {
-          const dateValue = value === 'purchase' ? (tx.purchaseDate || tx.date) : (tx.date || tx.purchaseDate);
-          return String(dateValue || '').slice(0, 7);
-        }))).filter(Boolean);
-        return { ...previous, dateMode: value, month: previous.month === 'all' || availableMonthsForBasis.includes(previous.month) ? previous.month : 'all' };
+        const dateSource = value === 'effective' ? managerEffectiveTransactions : managerBaseTransactions;
+        const availableMonthsForBasis = Array.from(new Set(dateSource.map((tx: any) => getManagerDateValue(tx, value).slice(0, 7)))).filter(Boolean);
+        return { ...previous, dateMode: value, status: value === 'effective' ? 'all' : previous.status, month: previous.month === 'all' || availableMonthsForBasis.includes(previous.month) ? previous.month : 'all' };
       }
       return { ...previous, [field]: value };
     });
@@ -4506,13 +4550,14 @@ export default function FinanceApp() {
           <section className="mb-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800">
             <div className="mb-3">
               <span className="mb-1 block text-xs font-bold text-gray-600 dark:text-gray-300">Considerar data por</span>
-              <div className="flex rounded-lg bg-gray-100 p-1 dark:bg-gray-700">
-                <button type="button" onClick={() => updateManagerFilter('dateMode', 'purchase')} className={`flex-1 rounded-md px-2 py-1.5 text-xs font-semibold ${managerFilters.dateMode === 'purchase' ? 'bg-white text-blue-700 shadow-sm dark:bg-gray-600 dark:text-blue-200' : 'text-gray-500 dark:text-gray-300'}`}>Data da compra</button>
-                <button type="button" onClick={() => updateManagerFilter('dateMode', 'invoice')} className={`flex-1 rounded-md px-2 py-1.5 text-xs font-semibold ${managerFilters.dateMode === 'invoice' ? 'bg-white text-blue-700 shadow-sm dark:bg-gray-600 dark:text-blue-200' : 'text-gray-500 dark:text-gray-300'}`}>Data do lançamento / fatura</button>
+              <div className="grid grid-cols-3 rounded-lg bg-gray-100 p-1 dark:bg-gray-700">
+                <button type="button" onClick={() => updateManagerFilter('dateMode', 'purchase')} className={`rounded-md px-2 py-1.5 text-[10px] font-semibold sm:text-xs ${managerFilters.dateMode === 'purchase' ? 'bg-white text-blue-700 shadow-sm dark:bg-gray-600 dark:text-blue-200' : 'text-gray-500 dark:text-gray-300'}`}>Compra</button>
+                <button type="button" onClick={() => updateManagerFilter('dateMode', 'invoice')} className={`rounded-md px-2 py-1.5 text-[10px] font-semibold sm:text-xs ${managerFilters.dateMode === 'invoice' ? 'bg-white text-blue-700 shadow-sm dark:bg-gray-600 dark:text-blue-200' : 'text-gray-500 dark:text-gray-300'}`}>Lançamento / fatura</button>
+                <button type="button" onClick={() => updateManagerFilter('dateMode', 'effective')} className={`rounded-md px-2 py-1.5 text-[10px] font-semibold sm:text-xs ${managerFilters.dateMode === 'effective' ? 'bg-white text-blue-700 shadow-sm dark:bg-gray-600 dark:text-blue-200' : 'text-gray-500 dark:text-gray-300'}`}>Efetivação</button>
               </div>
             </div>
             <p className="mb-3 rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-xs font-medium text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-200">
-              Filtro aplicado: {managerFilters.dateMode === 'purchase' ? 'Data da compra' : 'Data do lançamento / fatura'} • {managerFilters.dateGranularity === 'day' ? (managerFilters.exactDate ? formatLocalDate(managerFilters.exactDate) : 'Todos os dias') : (managerFilters.month === 'all' ? 'Todos os meses' : `${managerFilters.month.slice(5, 7)}/${managerFilters.month.slice(0, 4)}`)}
+              Filtro aplicado: {managerFilters.dateMode === 'effective' ? 'Data de efetivação / recebimento' : managerFilters.dateMode === 'purchase' ? 'Data da compra' : 'Data do lançamento / fatura'} • {managerFilters.dateGranularity === 'day' ? (managerFilters.exactDate ? formatLocalDate(managerFilters.exactDate) : 'Todos os dias') : (managerFilters.month === 'all' ? 'Todos os meses' : `${managerFilters.month.slice(5, 7)}/${managerFilters.month.slice(0, 4)}`)}
             </p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <label className="text-xs font-bold text-gray-600 dark:text-gray-300">Filtrar por
@@ -4538,9 +4583,10 @@ export default function FinanceApp() {
                 </select>
               </label>
               <label className="text-xs font-bold text-gray-600 dark:text-gray-300">Situação do lançamento
-                <select value={managerFilters.status} onChange={e => updateManagerFilter('status', e.target.value)} className={`${managerSelectClass} mt-1 font-normal`}>
+                <select value={managerFilters.status} onChange={e => updateManagerFilter('status', e.target.value)} disabled={managerEffectiveMode} className={`${managerSelectClass} mt-1 font-normal disabled:opacity-60`}>
                   <option value="all">Todas</option><option value="pending">Pendente</option><option value="paid">Pago / recebido</option><option value="overdue">Atrasado pela data do lançamento</option>
                 </select>
+                {managerEffectiveMode && <span className="mt-1 block text-[10px] font-normal text-gray-400">Este recorte mostra apenas movimentações efetivadas.</span>}
               </label>
               <label className="text-xs font-bold text-gray-600 dark:text-gray-300">Cartão / conta
                 <select value={managerFilters.methodId} onChange={e => updateManagerFilter('methodId', e.target.value)} className={`${managerSelectClass} mt-1 font-normal`}>
@@ -4568,10 +4614,10 @@ export default function FinanceApp() {
 
           <div className="mb-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
             {[
-              { label: 'Despesas lançadas', value: managerGrossExpenses, note: 'Bruto; exclui linhas auxiliares de fatura', color: 'text-gray-900 dark:text-gray-100' },
+              { label: managerEffectiveMode ? 'Despesas efetivadas' : 'Despesas lançadas', value: managerGrossExpenses, note: managerEffectiveMode ? 'Saídas registradas na data de efetivação' : 'Bruto; exclui linhas auxiliares de fatura', color: 'text-gray-900 dark:text-gray-100' },
               { label: 'Sua parte nas despesas', value: managerOwnExpenses, note: 'Usa o valor pessoal de cada lançamento', color: 'text-blue-700 dark:text-blue-300' },
-              { label: 'Reembolsos pendentes', value: managerPendingThirdParties, note: 'Divisões de despesas ainda não pagas', color: 'text-amber-700 dark:text-amber-300' },
-              { label: 'Receitas lançadas', value: managerIncomeTotal, note: 'Bruto; pode incluir valores a receber', color: 'text-emerald-700 dark:text-emerald-300' }
+              { label: managerEffectiveMode ? 'Reembolsos recebidos' : 'Reembolsos pendentes', value: managerEffectiveMode ? managerReceivedReimbursements : managerPendingThirdParties, note: managerEffectiveMode ? 'Partes recebidas nas datas registradas' : 'Divisões de despesas ainda não pagas', color: 'text-amber-700 dark:text-amber-300' },
+              { label: managerEffectiveMode ? 'Recebimentos efetivados' : 'Receitas lançadas', value: managerIncomeTotal, note: managerEffectiveMode ? 'Inclui receitas e recebimentos de partes' : 'Bruto; pode incluir valores a receber', color: 'text-emerald-700 dark:text-emerald-300' }
             ].map(item => (
               <div key={item.label} className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm dark:border-gray-700 dark:bg-gray-800">
                 <p className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">{item.label}</p>
@@ -4585,7 +4631,7 @@ export default function FinanceApp() {
             <p className="text-xs text-gray-500 dark:text-gray-400">{isLoading ? 'Sincronizando lançamentos…' : `${managerGroups.length} grupos • ${managerTransactions.length} lançamentos neste recorte`}</p>
             <button type="button" onClick={() => setAllManagerGroupsExpanded(!managerAllExpanded)} disabled={managerGroups.length === 0} className="rounded-lg px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-40 dark:text-blue-300 dark:hover:bg-blue-900/30">{managerAllExpanded ? 'Recolher todos' : 'Expandir todos'}</button>
           </div>
-          <p className="mb-3 text-[10px] text-gray-400 dark:text-gray-500">Agrupamento por ID da compra. Os indicadores somam os lançamentos que passaram pelos filtros; pagamentos auxiliares da fatura não são duplicados.</p>
+          <p className="mb-3 text-[10px] text-gray-400 dark:text-gray-500">{managerEffectiveMode ? 'Movimentações agrupadas por compra. Reembolsos e vendas recebidas em partes aparecem pela data e valor de cada recebimento; pagamentos auxiliares da fatura são excluídos. Despesas de Pix/boleto pagas com cartão usam a data da compra.' : 'Agrupamento por ID da compra. Os indicadores somam os lançamentos que passaram pelos filtros; pagamentos auxiliares da fatura não são duplicados.'}</p>
 
           {managerGroups.length === 0 ? (
             <div className="rounded-xl border border-gray-200 bg-white p-8 text-center text-sm text-gray-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400">Nenhum lançamento encontrado com estes filtros.</div>
@@ -4622,7 +4668,7 @@ export default function FinanceApp() {
                             <div className="flex flex-wrap justify-between gap-2">
                               <div className="min-w-0">
                                 <p className="text-xs font-semibold text-gray-800 dark:text-gray-100">{tx.desc || 'Lançamento'}</p>
-                                <p className="mt-1 text-[10px] text-gray-500 dark:text-gray-400">Compra: {formatLocalDate(tx.purchaseDate || tx.date)} • Lançamento/fatura: {formatLocalDate(tx.date || tx.purchaseDate)}</p>
+                                <p className="mt-1 text-[10px] text-gray-500 dark:text-gray-400">{tx.effectiveMovement ? `Efetivado/recebido: ${formatLocalDate(tx.effectiveDate)}` : `Compra: ${formatLocalDate(tx.purchaseDate || tx.date)} • Lançamento/fatura: ${formatLocalDate(tx.date || tx.purchaseDate)}`}</p>
                                 <p className="mt-0.5 text-[10px] text-gray-500 dark:text-gray-400">{tx.category || 'Sem categoria'} • {tx.method || 'Pix/Conta'}</p>
                               </div>
                               <div className="text-right text-[11px]">
@@ -4638,7 +4684,7 @@ export default function FinanceApp() {
                               <div className="mt-2 space-y-1 border-t border-gray-100 pt-2 dark:border-gray-700">
                                 {(tx.splits || []).map((split: any, index: number) => {
                                   const splitStatus = split.isSaleReceivable ? (split.paid ? 'Recebido' : 'A receber') : (split.paid ? 'Pago' : 'Pendente');
-                                  return <div key={`${tx.id}-split-${index}`} className="flex justify-between gap-2 text-[10px] text-gray-600 dark:text-gray-300"><span className="truncate">{split.name || 'Pessoa não informada'}</span><span className="shrink-0">R$ {formatBRL(split.amount)} • {splitStatus}</span></div>;
+                                  return <div key={`${tx.id}-split-${index}`} className="flex justify-between gap-2 text-[10px] text-gray-600 dark:text-gray-300"><span className="truncate">{split.name || 'Pessoa não informada'}</span><span className="shrink-0">R$ {formatBRL(split.amount)} • {splitStatus}{split.paid && split.receivedDate ? ' • Recebido em ' + formatLocalDate(split.receivedDate) : ''}</span></div>;
                                 })}
                               </div>
                             )}
