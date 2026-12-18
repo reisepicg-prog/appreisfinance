@@ -1535,7 +1535,7 @@ export default function FinanceApp() {
     const [incomeAccountId, setIncomeAccountId] = useState('');
     const [saleBuyers, setSaleBuyers] = useState<any[]>([{ name: '', amount: 0, displayAmount: '' }]);
     const [saleAutoSplit, setSaleAutoSplit] = useState(true);
-    const [salePending, setSalePending] = useState(false);
+    const [saleReceived, setSaleReceived] = useState(false);
     const [observation, setObservation] = useState('');
     const [includeInPersonSettlement, setIncludeInPersonSettlement] = useState(false);
     const [settlementPersonName, setSettlementPersonName] = useState('');
@@ -1572,7 +1572,7 @@ export default function FinanceApp() {
       subcategory: selectedLeafCategory?.id && selectedLeafCategory.id !== selectedCategory?.id ? selectedLeafCategory.name : ''
     };
     const isSaleCategory = txType === 'income' && isSalesCategory(selectedCategory || category);
-    const isSaleReceivable = isSaleCategory && (salePending || purchaseDate > new Date().toISOString().split('T')[0]);
+    const isSaleReceivable = isSaleCategory && (!saleReceived || purchaseDate > new Date().toISOString().split('T')[0]);
     const isPayingBillWithCard = txType === 'expense' && methodId === 'bill-credit';
     const creditCards = availableCards.filter((card: any) => (parseFloat(card.limit) || 0) > 0);
     const selectedExpenseCardId = isPayingBillWithCard ? billCreditCardId : methodId;
@@ -1823,7 +1823,7 @@ export default function FinanceApp() {
             const instTotalAmt = isRecurring ? parsedTotalAmount : (parsedTotalAmount / numPeriods);
             const instMyAmt = isRecurring ? (isSplit ? myShare : parsedTotalAmount) : ((isSplit ? myShare : parsedTotalAmount) / numPeriods);
             const isFuture = formattedDate > new Date().toISOString().split('T')[0];
-            const installmentIsReceivable = txType === 'income' && isSaleCategory && (salePending || isFuture);
+            const installmentIsReceivable = txType === 'income' && isSaleCategory && (!saleReceived || isFuture);
             const initialStatus = installmentIsReceivable ? 'pending' : (txType === 'income' ? (isFuture ? 'pending' : 'paid') : 'pending');
 
             const instSplits = installmentIsReceivable
@@ -1850,7 +1850,7 @@ export default function FinanceApp() {
         }
         }
         
-        setDesc(''); setCategory(''); setSubcategory(''); setObservation(''); setIncludeInPersonSettlement(false); setSettlementPersonName(''); setIncomeAccountId(defaultBankAccountId); setBillCreditCardId(''); setSaleBuyers([{ name: '', amount: 0, displayAmount: '' }]); setSaleAutoSplit(true); setSalePending(false); setAmount(''); setDisplayAmount(''); setInstallments(1); setIsSplit(false); setSplits([{ name: '', amount: 0, displayAmount: '', paid: false }]); setExpenseType('installment');
+        setDesc(''); setCategory(''); setSubcategory(''); setObservation(''); setIncludeInPersonSettlement(false); setSettlementPersonName(''); setIncomeAccountId(defaultBankAccountId); setBillCreditCardId(''); setSaleBuyers([{ name: '', amount: 0, displayAmount: '' }]); setSaleAutoSplit(true); setSaleReceived(false); setAmount(''); setDisplayAmount(''); setInstallments(1); setIsSplit(false); setSplits([{ name: '', amount: 0, displayAmount: '', paid: false }]); setExpenseType('installment');
         setActiveTab('history');
       } catch (err) { console.error(err); setErrorMsg("Erro ao salvar."); } finally { setIsSaving(false); }
     };
@@ -1933,8 +1933,8 @@ export default function FinanceApp() {
               </div>
               {purchaseDate <= new Date().toISOString().split('T')[0] ? (
                 <label className="flex cursor-pointer items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
-                  <input type="checkbox" checked={salePending} onChange={e => setSalePending(e.target.checked)} className="mt-0.5 h-4 w-4 rounded text-emerald-600" />
-                  <span><strong className="block">Ainda não recebi esta venda</strong><span className="text-xs text-gray-500 dark:text-gray-400">Cada comprador e sua parte aparecerão na aba Cobrar.</span></span>
+                  <input type="checkbox" checked={saleReceived} onChange={e => setSaleReceived(e.target.checked)} className="mt-0.5 h-4 w-4 rounded text-emerald-600" />
+                  <span><strong className="block">Já recebi esta venda</strong><span className="text-xs text-gray-500 dark:text-gray-400">Ao marcar, a venda será registrada como recebida e o campo Conta onde recebeu ficará disponível. Sem marcar, os compradores aparecerão na aba Cobrar.</span></span>
                 </label>
               ) : <p className="text-xs text-amber-700 dark:text-amber-300">Como a data é futura, os compradores e suas partes aparecerão na aba Cobrar.</p>}
             </div>
