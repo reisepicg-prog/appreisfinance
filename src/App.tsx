@@ -1535,7 +1535,7 @@ export default function FinanceApp() {
     const [incomeAccountId, setIncomeAccountId] = useState('');
     const [saleBuyers, setSaleBuyers] = useState<any[]>([{ name: '', amount: 0, displayAmount: '' }]);
     const [saleAutoSplit, setSaleAutoSplit] = useState(true);
-    const [salePending, setSalePending] = useState(false);
+    const [saleReceived, setSaleReceived] = useState(false);
     const [observation, setObservation] = useState('');
     const [includeInPersonSettlement, setIncludeInPersonSettlement] = useState(false);
     const [settlementPersonName, setSettlementPersonName] = useState('');
@@ -1572,7 +1572,7 @@ export default function FinanceApp() {
       subcategory: selectedLeafCategory?.id && selectedLeafCategory.id !== selectedCategory?.id ? selectedLeafCategory.name : ''
     };
     const isSaleCategory = txType === 'income' && isSalesCategory(selectedCategory || category);
-    const isSaleReceivable = isSaleCategory && (salePending || purchaseDate > new Date().toISOString().split('T')[0]);
+    const isSaleReceivable = isSaleCategory && (!saleReceived || purchaseDate > getLocalDateInputValue());
     const isPayingBillWithCard = txType === 'expense' && methodId === 'bill-credit';
     const creditCards = availableCards.filter((card: any) => (parseFloat(card.limit) || 0) > 0);
     const selectedExpenseCardId = isPayingBillWithCard ? billCreditCardId : methodId;
@@ -1822,8 +1822,8 @@ export default function FinanceApp() {
             const suffix = numPeriods > 1 ? ` (${i + 1}/${numPeriods})` : '';
             const instTotalAmt = isRecurring ? parsedTotalAmount : (parsedTotalAmount / numPeriods);
             const instMyAmt = isRecurring ? (isSplit ? myShare : parsedTotalAmount) : ((isSplit ? myShare : parsedTotalAmount) / numPeriods);
-            const isFuture = formattedDate > new Date().toISOString().split('T')[0];
-            const installmentIsReceivable = txType === 'income' && isSaleCategory && (salePending || isFuture);
+            const isFuture = formattedDate > getLocalDateInputValue();
+            const installmentIsReceivable = txType === 'income' && isSaleCategory && (!saleReceived || isFuture);
             const initialStatus = installmentIsReceivable ? 'pending' : (txType === 'income' ? (isFuture ? 'pending' : 'paid') : 'pending');
 
             const instSplits = installmentIsReceivable
@@ -1850,7 +1850,7 @@ export default function FinanceApp() {
         }
         }
         
-        setDesc(''); setCategory(''); setSubcategory(''); setObservation(''); setIncludeInPersonSettlement(false); setSettlementPersonName(''); setIncomeAccountId(defaultBankAccountId); setBillCreditCardId(''); setSaleBuyers([{ name: '', amount: 0, displayAmount: '' }]); setSaleAutoSplit(true); setSalePending(false); setAmount(''); setDisplayAmount(''); setInstallments(1); setIsSplit(false); setSplits([{ name: '', amount: 0, displayAmount: '', paid: false }]); setExpenseType('installment');
+        setDesc(''); setCategory(''); setSubcategory(''); setObservation(''); setIncludeInPersonSettlement(false); setSettlementPersonName(''); setIncomeAccountId(defaultBankAccountId); setBillCreditCardId(''); setSaleBuyers([{ name: '', amount: 0, displayAmount: '' }]); setSaleAutoSplit(true); setSaleReceived(false); setAmount(''); setDisplayAmount(''); setInstallments(1); setIsSplit(false); setSplits([{ name: '', amount: 0, displayAmount: '', paid: false }]); setExpenseType('installment');
         setActiveTab('history');
       } catch (err) { console.error(err); setErrorMsg("Erro ao salvar."); } finally { setIsSaving(false); }
     };
@@ -1931,10 +1931,10 @@ export default function FinanceApp() {
                 <span className="text-gray-600 dark:text-gray-400">Total distribuído</span>
                 <strong className={Math.abs(totalSaleBuyerShares - parsedTotalAmount) <= 0.05 ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}>R$ {formatBRL(totalSaleBuyerShares)} de R$ {formatBRL(parsedTotalAmount)}</strong>
               </div>
-              {purchaseDate <= new Date().toISOString().split('T')[0] ? (
+              {purchaseDate <= getLocalDateInputValue() ? (
                 <label className="flex cursor-pointer items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
-                  <input type="checkbox" checked={salePending} onChange={e => setSalePending(e.target.checked)} className="mt-0.5 h-4 w-4 rounded text-emerald-600" />
-                  <span><strong className="block">Ainda não recebi esta venda</strong><span className="text-xs text-gray-500 dark:text-gray-400">Cada comprador e sua parte aparecerão na aba Cobrar.</span></span>
+                  <input type="checkbox" checked={saleReceived} onChange={e => setSaleReceived(e.target.checked)} className="mt-0.5 h-4 w-4 rounded text-emerald-600" />
+                  <span><strong className="block">Já recebi esta venda</strong><span className="text-xs text-gray-500 dark:text-gray-400">Ao marcar, a venda será registrada como recebida e o campo Conta onde recebeu ficará disponível. Sem marcar, os compradores aparecerão na aba Cobrar.</span></span>
                 </label>
               ) : <p className="text-xs text-amber-700 dark:text-amber-300">Como a data é futura, os compradores e suas partes aparecerão na aba Cobrar.</p>}
             </div>
@@ -1968,7 +1968,15 @@ export default function FinanceApp() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{txType === 'income' ? 'Data de Recebimento' : 'Data da Compra'}</label>
-              <input type="date" value={purchaseDate} onChange={e => setPurchaseDate(e.target.value)} className="w-full p-3 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 text-gray-800 dark:text-gray-100 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" />
+              <input type="date" value={purchaseDate} max={txType === 'income' && isSaleCategory && saleReceived ? getLocalDateInputValue() : undefined} onChange={e => {
+                const nextDate = e.target.value;
+                if (txType === 'income' && isSaleCategory && saleReceived && nextDate > getLocalDateInputValue()) {
+                  setErrorMsg('Uma venda marcada como recebida não pode ter data futura.');
+                  return;
+                }
+                setErrorMsg((previous: string) => previous === 'Uma venda marcada como recebida não pode ter data futura.' ? '' : previous);
+                setPurchaseDate(nextDate);
+              }} className="w-full p-3 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 text-gray-800 dark:text-gray-100 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" />
             </div>
             
             {txType === 'expense' && (
