@@ -4035,15 +4035,19 @@ export default function FinanceApp() {
     ];
     const getFilteredInvoiceExportRows = () => {
       const transactionsToExport = invoicesArray.flatMap((invoice: any) => invoice.transactions || []);
-      const exportAmount = (value: any) => Number((parseFloat(value) || 0).toFixed(2));
+      const exportAmount = (value: any) => {
+        const amount = parseFloat(value) || 0;
+        const roundingAdjustment = Math.sign(amount) * Number.EPSILON * Math.max(1, Math.abs(amount));
+        return Math.round((amount + roundingAdjustment) * 100) / 100;
+      };
       const rows = transactionsToExport.map((tx: any) => {
         const method = cards.find((card: any) => card.id === tx.methodId);
         const paymentAccount = cards.find((card: any) => card.id === tx.paymentAccountId);
         const splits = Array.isArray(tx.splits) ? tx.splits : [];
-        const splitSummary = splits.map((split: any) => `${split.name || 'Pessoa'}: R$ ${(parseFloat(split.amount) || 0).toFixed(2)}`).join(' | ');
+        const splitSummary = splits.map((split: any) => `${split.name || 'Pessoa'}: R$ ${exportAmount(split.amount).toFixed(2)}`).join(' | ');
         const receivedSummary = splits.filter((split: any) => split.paid || split.received).map((split: any) => {
           const account = cards.find((card: any) => card.id === (split.receivedAccountId || split.paymentAccountId));
-          return `${split.name || 'Pessoa'}: R$ ${(parseFloat(split.amount) || 0).toFixed(2)} recebido${split.receivedDate ? ` em ${split.receivedDate}` : ''}${account?.name ? ` na conta ${account.name}` : ''}`;
+          return `${split.name || 'Pessoa'}: R$ ${exportAmount(split.amount).toFixed(2)} recebido${split.receivedDate ? ` em ${split.receivedDate}` : ''}${account?.name ? ` na conta ${account.name}` : ''}`;
         }).join(' | ');
         return [
           tx.id, tx.type === 'income' ? 'Receita' : 'Despesa', tx.desc, tx.category, tx.subcategory, tx.observation,
