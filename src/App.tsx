@@ -4024,6 +4024,45 @@ export default function FinanceApp() {
         });
     });
 
+    const handleExportFilteredInvoices = () => {
+      const transactionsToExport = invoicesArray.flatMap((invoice: any) => invoice.transactions || []);
+      if (!transactionsToExport.length) return;
+      const csvEscape = (value: any) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+      const headers = [
+        'ID', 'Tipo', 'Descrição', 'Categoria', 'Subcategoria', 'Observação',
+        'Data da compra', 'Data da fatura', 'Data de efetivação',
+        'Valor total (R$)', 'Minha parte (R$)', 'Forma de pagamento', 'Status',
+        'Conta de efetivação', 'Pessoas e valores', 'Recebimentos por pessoa'
+      ];
+      const rows = transactionsToExport.map((tx: any) => {
+        const method = cards.find((card: any) => card.id === tx.methodId);
+        const paymentAccount = cards.find((card: any) => card.id === tx.paymentAccountId);
+        const splits = Array.isArray(tx.splits) ? tx.splits : [];
+        const splitSummary = splits.map((split: any) => `${split.name || 'Pessoa'}: R$ ${(parseFloat(split.amount) || 0).toFixed(2)}`).join(' | ');
+        const receivedSummary = splits.filter((split: any) => split.paid || split.received).map((split: any) => {
+          const account = cards.find((card: any) => card.id === (split.receivedAccountId || split.paymentAccountId));
+          return `${split.name || 'Pessoa'}: R$ ${(parseFloat(split.amount) || 0).toFixed(2)} recebido${split.receivedDate ? ` em ${split.receivedDate}` : ''}${account?.name ? ` na conta ${account.name}` : ''}`;
+        }).join(' | ');
+        return [
+          tx.id, tx.type === 'income' ? 'Receita' : 'Despesa', tx.desc, tx.category, tx.subcategory, tx.observation,
+          tx.purchaseDate || tx.date, tx.date,
+          tx.paymentDate || (tx.type === 'income' && tx.status === 'paid' ? tx.date : ''),
+          tx.totalAmount, tx.myAmount, method?.name || '', tx.status === 'paid' ? 'Efetivado' : 'Aberto',
+          paymentAccount?.name || '', splitSummary, receivedSummary
+        ].map(csvEscape);
+      });
+      const csv = '\uFEFF' + [headers.map(csvEscape).join(';'), ...rows.map((row: string[]) => row.join(';'))].join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `lancamentos_faturas_${getLocalDateInputValue()}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    };
+
     const managerBaseTransactions = (transactions || []).filter(tx => !tx?.isCardPaymentEntry);
     const managerEffectiveTransactions = managerBaseTransactions.flatMap((tx: any) => {
       const movements: any[] = [];
@@ -4715,6 +4754,7 @@ export default function FinanceApp() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">Faturas e Lançamentos</h2>
           <button type="button" onClick={() => setInvoiceSortDirection(direction => direction === 'asc' ? 'desc' : 'asc')} className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">{invoiceSortDirection === 'asc' ? <Icons.ChevronUp size={15} /> : <Icons.ChevronDown size={15} />}<span>{invoiceSortDirection === 'asc' ? 'Mais antigas' : 'Mais recentes'}</span></button>
+          <button type="button" onClick={handleExportFilteredInvoices} disabled={!invoicesArray.some((invoice: any) => invoice.transactions?.length)} title="Exporta os lançamentos exibidos com os filtros aplicados" className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"><Icons.Download size={14} /> Exportar</button>
           <button type="button" onClick={() => setFiltersExpanded(open => !open)} aria-expanded={filtersExpanded} className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"><Icons.Filter size={14} /> Filtros</button>
           {(filtersHistDraft.month !== 'all' || filtersHistDraft.exactDate !== '' || filtersHistDraft.dateBasis !== 'invoice' || filtersHistDraft.dateMode !== 'month' || filtersHistDraft.type !== 'all' || filtersHistDraft.person !== 'all' || filtersHistDraft.methodId !== 'all' || !filtersHistDraft.unpaidOnly || filtersHistDraft.description !== '' || filtersHist.month !== 'all' || filtersHist.exactDate !== '' || filtersHist.dateBasis !== 'invoice' || filtersHist.dateMode !== 'month' || filtersHist.type !== 'all' || filtersHist.person !== 'all' || filtersHist.methodId !== 'all' || !filtersHist.unpaidOnly || filtersHist.description !== '') && (
             <button onClick={() => { const reset = { dateBasis: 'invoice', dateMode: 'month', month: 'all', exactDate: '', type: 'all', person: 'all', methodId: 'all', unpaidOnly: true, description: '' }; setFiltersHist(reset); setFiltersHistDraft(reset); }} className="text-xs text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 px-3 py-1.5 rounded-lg font-medium transition-colors">Limpar Filtros</button>
