@@ -472,8 +472,8 @@ function buildSpreadsheetRows(transactions, month) {
   return rows;
 }
 
-async function createGoogleSpreadsheet(accessToken, month, rows) {
-  const title = 'Finanças - ' + month.slice(5, 7) + '/' + month.slice(0, 4);
+async function createGoogleSpreadsheet(accessToken, month, rows, titlePrefix = 'Finanças') {
+  const title = titlePrefix === 'Faturas' ? 'Faturas - lançamentos exportados' : 'Finanças - ' + month.slice(5, 7) + '/' + month.slice(0, 4);
   const createResponse = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
@@ -489,7 +489,17 @@ async function createGoogleSpreadsheet(accessToken, month, rows) {
     throw error;
   }
 
-  const range = encodeURIComponent("'Lançamentos'!A1:I" + rows.length);
+  const columnName = (index) => {
+    let name = '';
+    while (index > 0) {
+      const remainder = (index - 1) % 26;
+      name = String.fromCharCode(65 + remainder) + name;
+      index = Math.floor((index - 1) / 26);
+    }
+    return name;
+  };
+  const columnCount = Math.max(1, ...rows.map(row => Array.isArray(row) ? row.length : 0));
+  const range = encodeURIComponent("'Lançamentos'!A1:" + columnName(columnCount) + rows.length);
   const valuesResponse = await fetch(
     'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(spreadsheet.spreadsheetId) +
     '/values/' + range + '?valueInputOption=RAW',
@@ -545,13 +555,39 @@ module.exports = async function handler(req, res) {
 
   const action = String(req.body && req.body.action || '');
   const question = String(req.body && req.body.question || '').trim();
-  if (action !== 'createSpreadsheet' && (!question || question.length > 1000)) {
+  if (!['createSpreadsheet', 'exportFilteredInvoices'].includes(action) && (!question || question.length > 1000)) {
     return res.status(400).json({ code: 'INVALID_QUESTION' });
   }
 
   try {
     const uid = await lookupFirebaseUser(idToken);
     if (!uid) return res.status(401).json({ code: 'UNAUTHORIZED' });
+
+    if (action === 'exportFilteredInvoices') {
+      const accessToken = String(req.body && req.body.accessToken || '');
+      const rows = req.body && req.body.rows;
+      const validRows = Array.isArray(rows) && rows.length >= 2 && rows.length <= 10001 &&
+        rows.every(row => Array.isArray(row) && row.length === 16 &&
+          row.every(value => (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value == null) && String(value ?? '').length <= 10000));
+      if (!accessToken || accessToken.length > 8192 || !validRows || JSON.stringify(rows).length > 2_000_000) {
+        return res.status(400).json({ code: 'INVALID_SHEETS_REQUEST' });
+      }
+      const tokenInfoResponse = await fetch('https://oauth2.googleapis.com/tokeninfo?access_token=' + encodeURIComponent(accessToken));
+      const tokenInfo = await tokenInfoResponse.json().catch(() => ({}));
+      const identityResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+        headers: { Authorization: 'Bearer ' + accessToken }
+      });
+      const googleIdentity = await identityResponse.json().catch(() => ({}));
+      const firebaseEmail = await lookupFirebaseUserEmail(idToken);
+      const grantedScopes = String(tokenInfo.scope || '').split(' ');
+      const hasDriveFileScope = grantedScopes.includes('https://www.googleapis.com/auth/drive.file');
+      if (!tokenInfoResponse.ok || !identityResponse.ok || !firebaseEmail ||
+          String(googleIdentity.email || '').toLowerCase() !== firebaseEmail || !hasDriveFileScope) {
+        return res.status(403).json({ code: 'SHEETS_AUTH_REQUIRED' });
+      }
+      const spreadsheet = await createGoogleSpreadsheet(accessToken, formatDateInSaoPaulo().slice(0, 7), rows, 'Faturas');
+      return res.status(200).json({ ...spreadsheet, rowCount: rows.length - 1 });
+    }
 
     if (action === 'createSpreadsheet') {
       const preferenceDoc = await readPreferences(idToken, uid);
