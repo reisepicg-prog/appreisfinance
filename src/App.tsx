@@ -510,6 +510,9 @@ export default function FinanceApp() {
   const [filtersColl, setFiltersColl] = useState({ month: [currentMonthStr], person: ['all'], status: 'all', description: '' });
   const [collectionSortDirection, setCollectionSortDirection] = useState<'asc' | 'desc'>('asc');
   const [invoiceSortDirection, setInvoiceSortDirection] = useState<'asc' | 'desc'>('asc');
+  const [isExportingInvoicesToSheets, setIsExportingInvoicesToSheets] = useState(false);
+  const [invoiceExportSheetUrl, setInvoiceExportSheetUrl] = useState('');
+  const [invoiceExportError, setInvoiceExportError] = useState('');
   const filtersCollDraftRef = useRef({ month: [currentMonthStr], person: ['all'], status: 'all', description: '' });
   const defaultHistoryFilters = { dateBasis: 'invoice', dateMode: 'month', month: 'all', exactDate: '', type: 'all', person: 'all', methodId: 'all', unpaidOnly: true, description: '' };
   const [filtersHist, setFiltersHist] = useState(defaultHistoryFilters);
@@ -4024,16 +4027,14 @@ export default function FinanceApp() {
         });
     });
 
-    const handleExportFilteredInvoices = () => {
+    const invoiceExportHeaders = [
+      'ID', 'Tipo', 'Descrição', 'Categoria', 'Subcategoria', 'Observação',
+      'Data da compra', 'Data da fatura', 'Data de efetivação',
+      'Valor total (R$)', 'Minha parte (R$)', 'Forma de pagamento', 'Status',
+      'Conta de efetivação', 'Pessoas e valores', 'Recebimentos por pessoa'
+    ];
+    const getFilteredInvoiceExportRows = () => {
       const transactionsToExport = invoicesArray.flatMap((invoice: any) => invoice.transactions || []);
-      if (!transactionsToExport.length) return;
-      const csvEscape = (value: any) => `"${String(value ?? '').replace(/"/g, '""')}"`;
-      const headers = [
-        'ID', 'Tipo', 'Descrição', 'Categoria', 'Subcategoria', 'Observação',
-        'Data da compra', 'Data da fatura', 'Data de efetivação',
-        'Valor total (R$)', 'Minha parte (R$)', 'Forma de pagamento', 'Status',
-        'Conta de efetivação', 'Pessoas e valores', 'Recebimentos por pessoa'
-      ];
       const rows = transactionsToExport.map((tx: any) => {
         const method = cards.find((card: any) => card.id === tx.methodId);
         const paymentAccount = cards.find((card: any) => card.id === tx.paymentAccountId);
@@ -4049,9 +4050,16 @@ export default function FinanceApp() {
           tx.paymentDate || (tx.type === 'income' && tx.status === 'paid' ? tx.date : ''),
           tx.totalAmount, tx.myAmount, method?.name || '', tx.status === 'paid' ? 'Efetivado' : 'Aberto',
           paymentAccount?.name || '', splitSummary, receivedSummary
-        ].map(csvEscape);
+        ];
       });
-      const csv = '\uFEFF' + [headers.map(csvEscape).join(';'), ...rows.map((row: string[]) => row.join(';'))].join('\r\n');
+      return { transactionsToExport, rows: [invoiceExportHeaders, ...rows] };
+    };
+
+    const handleExportFilteredInvoices = () => {
+      const { transactionsToExport, rows } = getFilteredInvoiceExportRows();
+      if (!transactionsToExport.length) return;
+      const csvEscape = (value: any) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+      const csv = '\uFEFF' + rows.map((row: any[]) => row.map(csvEscape).join(';')).join('\r\n');
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -4061,6 +4069,45 @@ export default function FinanceApp() {
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
+    };
+
+    const handleExportFilteredInvoicesToSheets = async () => {
+      const { transactionsToExport, rows } = getFilteredInvoiceExportRows();
+      if (!transactionsToExport.length || isExportingInvoicesToSheets) return;
+      setIsExportingInvoicesToSheets(true);
+      setInvoiceExportSheetUrl('');
+      setInvoiceExportError('');
+      try {
+        const provider = new GoogleAuthProvider();
+        provider.addScope('https://www.googleapis.com/auth/drive.file');
+        provider.addScope('email');
+        const authResult = await reauthenticateWithPopup(user, provider);
+        const googleCredential = GoogleAuthProvider.credentialFromResult(authResult);
+        if (!googleCredential?.accessToken) throw new Error('SHEETS_AUTH_REQUIRED');
+        const idToken = await user.getIdToken();
+        const response = await fetch('/api/assistant', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + idToken },
+          body: JSON.stringify({ action: 'exportFilteredInvoices', accessToken: googleCredential.accessToken, rows })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const messages: Record<string, string> = {
+            SHEETS_AUTH_REQUIRED: 'Autorize no Google a criação de planilhas e tente novamente.',
+            SHEETS_PERMISSION_DENIED: 'O Google não autorizou a criação da planilha. Confira as permissões da conta.',
+            SHEETS_CREATE_FAILED: 'Não foi possível criar a planilha no Google Sheets.',
+            SHEETS_WRITE_FAILED: 'A planilha foi criada, mas não foi possível preencher os dados.'
+          };
+          throw new Error(messages[result.code] || 'Não foi possível exportar para o Google Sheets. Tente novamente.');
+        }
+        setInvoiceExportSheetUrl(String(result.url || ''));
+      } catch (error: any) {
+        setInvoiceExportError(error?.code === 'auth/popup-closed-by-user'
+          ? 'Autorização do Google cancelada.'
+          : (error?.message || 'Não foi possível exportar para o Google Sheets.'));
+      } finally {
+        setIsExportingInvoicesToSheets(false);
+      }
     };
 
     const managerBaseTransactions = (transactions || []).filter(tx => !tx?.isCardPaymentEntry);
@@ -4754,7 +4801,10 @@ export default function FinanceApp() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">Faturas e Lançamentos</h2>
           <button type="button" onClick={() => setInvoiceSortDirection(direction => direction === 'asc' ? 'desc' : 'asc')} className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">{invoiceSortDirection === 'asc' ? <Icons.ChevronUp size={15} /> : <Icons.ChevronDown size={15} />}<span>{invoiceSortDirection === 'asc' ? 'Mais antigas' : 'Mais recentes'}</span></button>
-          <button type="button" onClick={handleExportFilteredInvoices} disabled={!invoicesArray.some((invoice: any) => invoice.transactions?.length)} title="Exporta os lançamentos exibidos com os filtros aplicados" className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"><Icons.Download size={14} /> Exportar</button>
+          <button type="button" onClick={handleExportFilteredInvoices} disabled={!invoicesArray.some((invoice: any) => invoice.transactions?.length)} title="Baixar CSV dos lançamentos exibidos" className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"><Icons.Download size={14} /> CSV</button>
+          <button type="button" onClick={handleExportFilteredInvoicesToSheets} disabled={!invoicesArray.some((invoice: any) => invoice.transactions?.length) || isExportingInvoicesToSheets} title="Criar uma planilha no Google Sheets com os lançamentos exibidos" className="inline-flex items-center gap-1 rounded-lg border border-green-200 bg-white px-2.5 py-1.5 text-xs font-medium text-green-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-green-900 dark:bg-gray-800 dark:text-green-300">{isExportingInvoicesToSheets ? 'Criando planilha...' : 'Google Sheets'}</button>
+          {invoiceExportSheetUrl && <a href={invoiceExportSheetUrl} target="_blank" rel="noreferrer" className="rounded-lg bg-green-50 px-2.5 py-1.5 text-xs font-medium text-green-700 dark:bg-green-900/30 dark:text-green-300">Abrir planilha</a>}
+          {invoiceExportError && <span role="alert" className="text-xs text-red-600 dark:text-red-400">{invoiceExportError}</span>}
           <button type="button" onClick={() => setFiltersExpanded(open => !open)} aria-expanded={filtersExpanded} className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"><Icons.Filter size={14} /> Filtros</button>
           {(filtersHistDraft.month !== 'all' || filtersHistDraft.exactDate !== '' || filtersHistDraft.dateBasis !== 'invoice' || filtersHistDraft.dateMode !== 'month' || filtersHistDraft.type !== 'all' || filtersHistDraft.person !== 'all' || filtersHistDraft.methodId !== 'all' || !filtersHistDraft.unpaidOnly || filtersHistDraft.description !== '' || filtersHist.month !== 'all' || filtersHist.exactDate !== '' || filtersHist.dateBasis !== 'invoice' || filtersHist.dateMode !== 'month' || filtersHist.type !== 'all' || filtersHist.person !== 'all' || filtersHist.methodId !== 'all' || !filtersHist.unpaidOnly || filtersHist.description !== '') && (
             <button onClick={() => { const reset = { dateBasis: 'invoice', dateMode: 'month', month: 'all', exactDate: '', type: 'all', person: 'all', methodId: 'all', unpaidOnly: true, description: '' }; setFiltersHist(reset); setFiltersHistDraft(reset); }} className="text-xs text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 px-3 py-1.5 rounded-lg font-medium transition-colors">Limpar Filtros</button>
