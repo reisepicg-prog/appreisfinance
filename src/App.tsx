@@ -3879,7 +3879,7 @@ export default function FinanceApp() {
 
   const History = () => {
     const [historyView, setHistoryView] = useState('invoices');
-    const [managerFilters, setManagerFilters] = useState({ dateMode: 'invoice', dateGranularity: 'month', month: 'all', exactDate: '', type: 'all', status: 'all', methodId: 'all', category: 'all', person: 'all', search: '' });
+    const [managerFilters, setManagerFilters] = useState({ dateMode: 'invoice', dateGranularity: 'month', month: 'all', periodStart: '', periodEnd: '', type: 'all', status: 'all', methodId: 'all', category: 'all', person: 'all', search: '' });
     const [expandedManagerGroups, setExpandedManagerGroups] = useState<string[]>([]);
     const [editingTx, setEditingTx] = useState<any>(null);
     const [editForm, setEditForm] = useState<any>({ desc: '', totalAmount: '', date: '', category: '', subcategory: '', observation: '', methodId: 'pix' });
@@ -4173,8 +4173,12 @@ export default function FinanceApp() {
     const managerSearch = managerFilters.search.trim().toLocaleLowerCase('pt-BR');
     const managerTransactions = managerDateTransactions.filter((tx: any) => {
       const selectedDate = getManagerDateValue(tx, managerFilters.dateMode);
-      if (managerFilters.dateGranularity === 'day' && managerFilters.exactDate && !selectedDate.startsWith(managerFilters.exactDate)) return false;
-      if (managerFilters.dateGranularity !== 'day' && managerFilters.month !== 'all' && !selectedDate.startsWith(managerFilters.month)) return false;
+      if (managerFilters.dateGranularity === 'period') {
+        const selectedDateOnly = selectedDate.slice(0, 10);
+        if (managerFilters.periodStart && selectedDateOnly < managerFilters.periodStart) return false;
+        if (managerFilters.periodEnd && selectedDateOnly > managerFilters.periodEnd) return false;
+      }
+      if (managerFilters.dateGranularity !== 'period' && managerFilters.month !== 'all' && !selectedDate.startsWith(managerFilters.month)) return false;
       if (managerFilters.type !== 'all' && String(tx.type || '') !== managerFilters.type) return false;
       if (managerFilters.methodId !== 'all' && String(tx.methodId || 'pix') !== managerFilters.methodId) return false;
       if (managerFilters.category !== 'all' && String(tx.category || '') !== managerFilters.category) return false;
@@ -4248,9 +4252,11 @@ export default function FinanceApp() {
         const availableMonthsForBasis = Array.from(new Set(dateSource.map((tx: any) => getManagerDateValue(tx, value).slice(0, 7)))).filter(Boolean);
         return { ...previous, dateMode: value, status: value === 'effective' ? 'all' : previous.status, month: previous.month === 'all' || availableMonthsForBasis.includes(previous.month) ? previous.month : 'all' };
       }
+      if (field === 'periodStart') return { ...previous, periodStart: value, periodEnd: value };
+      if (field === 'periodEnd') return { ...previous, periodEnd: value };
       return { ...previous, [field]: value };
     });
-    const clearManagerFilters = () => setManagerFilters({ dateMode: 'invoice', dateGranularity: 'month', month: 'all', exactDate: '', type: 'all', status: 'all', methodId: 'all', category: 'all', person: 'all', search: '' });
+    const clearManagerFilters = () => setManagerFilters({ dateMode: 'invoice', dateGranularity: 'month', month: 'all', periodStart: '', periodEnd: '', type: 'all', status: 'all', methodId: 'all', category: 'all', person: 'all', search: '' });
     const toggleManagerGroup = (id: string) => setExpandedManagerGroups(previous => previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id]);
     const setAllManagerGroupsExpanded = (expanded: boolean) => setExpandedManagerGroups(expanded ? managerGroups.map((group: any) => group.id) : []);
 
@@ -4659,18 +4665,23 @@ export default function FinanceApp() {
               </div>
             </div>
             <p className="mb-3 rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-xs font-medium text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-200">
-              Filtro aplicado: {managerFilters.dateMode === 'effective' ? 'Data de efetivação / recebimento' : managerFilters.dateMode === 'purchase' ? 'Data da compra' : 'Data do lançamento / fatura'} • {managerFilters.dateGranularity === 'day' ? (managerFilters.exactDate ? formatLocalDate(managerFilters.exactDate) : 'Todos os dias') : (managerFilters.month === 'all' ? 'Todos os meses' : `${managerFilters.month.slice(5, 7)}/${managerFilters.month.slice(0, 4)}`)}
+              Filtro aplicado: {managerFilters.dateMode === 'effective' ? 'Data de efetivação / recebimento' : managerFilters.dateMode === 'purchase' ? 'Data da compra' : 'Data do lançamento / fatura'} • {managerFilters.dateGranularity === 'period' ? (managerFilters.periodStart ? `${formatLocalDate(managerFilters.periodStart)} a ${formatLocalDate(managerFilters.periodEnd || managerFilters.periodStart)}` : 'Todos os períodos') : (managerFilters.month === 'all' ? 'Todos os meses' : `${managerFilters.month.slice(5, 7)}/${managerFilters.month.slice(0, 4)}`)}
             </p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <label className="text-xs font-bold text-gray-600 dark:text-gray-300">Filtrar por
                 <select value={managerFilters.dateGranularity} onChange={e => updateManagerFilter('dateGranularity', e.target.value)} className={`${managerSelectClass} mt-1 font-normal`}>
-                  <option value="month">Mês</option><option value="day">Dia exato</option>
+                  <option value="month">Mês</option><option value="period">Período</option>
                 </select>
               </label>
-              {managerFilters.dateGranularity === 'day' ? (
-                <label className="text-xs font-bold text-gray-600 dark:text-gray-300">Dia exato
-                  <input type="date" value={managerFilters.exactDate} onChange={e => updateManagerFilter('exactDate', e.target.value)} className={`${managerSelectClass} mt-1 font-normal`} />
-                </label>
+              {managerFilters.dateGranularity === 'period' ? (
+                <>
+                  <label className="text-xs font-bold text-gray-600 dark:text-gray-300">Data inicial
+                    <input type="date" value={managerFilters.periodStart} onChange={e => updateManagerFilter('periodStart', e.target.value)} className={`${managerSelectClass} mt-1 font-normal`} />
+                  </label>
+                  <label className="text-xs font-bold text-gray-600 dark:text-gray-300">Data final
+                    <input type="date" value={managerFilters.periodEnd} min={managerFilters.periodStart || undefined} disabled={!managerFilters.periodStart} onChange={e => updateManagerFilter('periodEnd', e.target.value)} className={`${managerSelectClass} mt-1 font-normal disabled:opacity-60`} />
+                  </label>
+                </>
               ) : (
                 <label className="text-xs font-bold text-gray-600 dark:text-gray-300">Mês
                   <select value={managerFilters.month} onChange={e => updateManagerFilter('month', e.target.value)} className={`${managerSelectClass} mt-1 font-normal`}>
