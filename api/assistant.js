@@ -516,21 +516,25 @@ async function createGoogleSpreadsheet(accessToken, month, rows, titlePrefix = '
   }
   if (titlePrefix === 'Faturas' && rows.length > 1) {
     const sheetId = spreadsheet.sheets?.[0]?.properties?.sheetId ?? 0;
-    const formatResponse = await fetch(
-      'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(spreadsheet.spreadsheetId) + ':batchUpdate',
-      {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ requests: [{
-          repeatCell: {
-            range: { sheetId, startRowIndex: 1, endRowIndex: rows.length, startColumnIndex: 9, endColumnIndex: 11 },
-            cell: { userEnteredFormat: { numberFormat: { type: 'NUMBER', pattern: '0.00' } } },
-            fields: 'userEnteredFormat.numberFormat'
-          }
-        }] })
-      }
-    );
-    if (!formatResponse.ok) console.warn('Could not apply two-decimal format to exported invoice amounts', { status: formatResponse.status });
+    try {
+      const formatResponse = await fetch(
+        'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(spreadsheet.spreadsheetId) + ':batchUpdate',
+        {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requests: [{
+            repeatCell: {
+              range: { sheetId, startRowIndex: 1, endRowIndex: rows.length, startColumnIndex: 9, endColumnIndex: 11 },
+              cell: { userEnteredFormat: { numberFormat: { type: 'NUMBER', pattern: '0.00' } } },
+              fields: 'userEnteredFormat.numberFormat'
+            }
+          }] })
+        }
+      );
+      if (!formatResponse.ok) console.warn('Could not apply two-decimal format to exported invoice amounts', { status: formatResponse.status });
+    } catch (error) {
+      console.warn('Could not apply two-decimal format to exported invoice amounts', error);
+    }
   }
   return {
     spreadsheetId: spreadsheet.spreadsheetId,
