@@ -4035,6 +4035,7 @@ export default function FinanceApp() {
     ];
     const getFilteredInvoiceExportRows = () => {
       const transactionsToExport = invoicesArray.flatMap((invoice: any) => invoice.transactions || []);
+      const exportAmount = (value: any) => Number((parseFloat(value) || 0).toFixed(2));
       const rows = transactionsToExport.map((tx: any) => {
         const method = cards.find((card: any) => card.id === tx.methodId);
         const paymentAccount = cards.find((card: any) => card.id === tx.paymentAccountId);
@@ -4048,7 +4049,7 @@ export default function FinanceApp() {
           tx.id, tx.type === 'income' ? 'Receita' : 'Despesa', tx.desc, tx.category, tx.subcategory, tx.observation,
           tx.purchaseDate || tx.date, tx.date,
           tx.paymentDate || (tx.type === 'income' && tx.status === 'paid' ? tx.date : ''),
-          tx.totalAmount, tx.myAmount, method?.name || '', tx.status === 'paid' ? 'Efetivado' : 'Aberto',
+          exportAmount(tx.totalAmount), exportAmount(tx.myAmount), method?.name || '', tx.status === 'paid' ? 'Efetivado' : 'Aberto',
           paymentAccount?.name || '', splitSummary, receivedSummary
         ];
       });
@@ -4059,7 +4060,10 @@ export default function FinanceApp() {
       const { transactionsToExport, rows } = getFilteredInvoiceExportRows();
       if (!transactionsToExport.length) return;
       const csvEscape = (value: any) => `"${String(value ?? '').replace(/"/g, '""')}"`;
-      const csv = '\uFEFF' + rows.map((row: any[]) => row.map(csvEscape).join(';')).join('\r\n');
+      const csv = '\uFEFF' + rows.map((row: any[], rowIndex: number) => row.map((value: any, columnIndex: number) => {
+        const csvValue = rowIndex > 0 && (columnIndex === 9 || columnIndex === 10) ? Number(value || 0).toFixed(2).replace('.', ',') : value;
+        return csvEscape(csvValue);
+      }).join(';')).join('\r\n');
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
