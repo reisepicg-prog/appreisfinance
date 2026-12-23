@@ -2599,7 +2599,7 @@ export default function FinanceApp() {
           </div>
           <div className="relative">
             <label className="mb-1 block text-xs font-bold text-gray-600 dark:text-gray-300">Pessoas</label>
-            <button type="button" onClick={() => setCollectionPersonOptionsOpen(open => !open)} aria-expanded={collectionPersonOptionsOpen} className="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-left text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
+            <button type="button" onClick={() => setCollectionPersonOptionsOpen(open => !open)} onKeyDown={collectionPersonOptionsOpen ? handleCollectionPersonTypeAhead : undefined} aria-expanded={collectionPersonOptionsOpen} aria-haspopup="listbox" className="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-left text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
               <span className="truncate">{getCollectionMultiSelectLabel(filtersCollDraft.person, 'Todas as pessoas', 'pessoas selecionadas', collectionPersonOptions)}</span>
               <Icons.ChevronDown size={15} className={collectionPersonOptionsOpen ? 'ml-2 shrink-0 rotate-180' : 'ml-2 shrink-0'} />
             </button>
