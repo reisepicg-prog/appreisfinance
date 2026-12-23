@@ -2160,6 +2160,8 @@ export default function FinanceApp() {
     const [collectionPaymentDate, setCollectionPaymentDate] = useState('');
     const [selectedCollectionItems, setSelectedCollectionItems] = useState<Record<string, boolean>>({});
     const [filtersExpanded, setFiltersExpanded] = useState(false);
+    const [collectionMonthOptionsOpen, setCollectionMonthOptionsOpen] = useState(false);
+    const [collectionPersonOptionsOpen, setCollectionPersonOptionsOpen] = useState(false);
     const [, forceDraftRender] = useState(0);
     const filtersCollDraft = filtersCollDraftRef.current;
     const setFiltersCollDraft = (updater: any) => {
@@ -2261,6 +2263,20 @@ export default function FinanceApp() {
       const next = base.includes(person) ? base.filter((value: string) => value !== person) : [...base, person];
       return { ...prev, person: next };
     });
+    const getCollectionMultiSelectLabel = (selectedValue: any, allLabel: string, selectedLabel: string, options: Array<{ value: string; label: string }>) => {
+      const selected = Array.isArray(selectedValue) ? selectedValue : [selectedValue || 'all'];
+      if (!selected.length || selected.includes('all')) return allLabel;
+      if (selected.length === 1) return options.find(option => option.value === selected[0])?.label || selected[0];
+      return `${selected.length} ${selectedLabel}`;
+    };
+    const collectionMonthOptions = [
+      { value: 'all', label: 'Todos os meses' },
+      ...availableMonths.slice().reverse().map(month => { const [y, m] = month.split('-'); return { value: month, label: `${m}/${y}` }; })
+    ];
+    const collectionPersonOptions = [
+      { value: 'all', label: 'Todas as pessoas' },
+      ...allPeopleNames.map(name => ({ value: name, label: name }))
+    ];
     const filterStatus = filtersCollDraft.status;
     const setFilterStatus = (status: string) => setFiltersCollDraft(prev => ({ ...prev, status }));
     const hasCollectionFilters = (value: any) => {
@@ -2549,29 +2565,31 @@ export default function FinanceApp() {
         </section>}
         {(!personSettlementEnabled || activeCollectionsView === 'collections') && <>
         {filtersExpanded && <div className="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm mb-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div>
+          <div className="relative">
             <label className="mb-1 block text-xs font-bold text-gray-600 dark:text-gray-300">Meses</label>
-            <div className="max-h-44 space-y-2 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2 dark:border-gray-600 dark:bg-gray-700">
-              {[
-                { value: 'all', label: 'Todos os meses' },
-                ...availableMonths.slice().reverse().map(month => { const [y, m] = month.split('-'); return { value: month, label: `${m}/${y}` }; })
-              ].map(option => <label key={option.value} className="flex cursor-pointer items-center gap-2 text-sm text-gray-700 dark:text-gray-100">
+            <button type="button" onClick={() => setCollectionMonthOptionsOpen(open => !open)} aria-expanded={collectionMonthOptionsOpen} className="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-left text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
+              <span className="truncate">{getCollectionMultiSelectLabel(filtersCollDraft.month, 'Todos os meses', 'meses selecionados', collectionMonthOptions)}</span>
+              <Icons.ChevronDown size={15} className={collectionMonthOptionsOpen ? 'ml-2 shrink-0 rotate-180' : 'ml-2 shrink-0'} />
+            </button>
+            {collectionMonthOptionsOpen && <div className="absolute left-0 right-0 z-30 mt-1 max-h-52 space-y-2 overflow-y-auto rounded-lg border border-gray-200 bg-white p-2 shadow-xl dark:border-gray-600 dark:bg-gray-800">
+              {collectionMonthOptions.map(option => <label key={option.value} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-100 dark:hover:bg-gray-700">
                 <input type="checkbox" checked={(Array.isArray(filtersCollDraft.month) ? filtersCollDraft.month : [filtersCollDraft.month]).includes(option.value)} onChange={() => toggleCollectionMonthFilter(option.value)} className="h-4 w-4 rounded text-blue-600" />
                 <span>{option.label}</span>
               </label>)}
-            </div>
+            </div>}
           </div>
-          <div>
+          <div className="relative">
             <label className="mb-1 block text-xs font-bold text-gray-600 dark:text-gray-300">Pessoas</label>
-            <div className="max-h-44 space-y-2 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2 dark:border-gray-600 dark:bg-gray-700">
-              {[
-                { value: 'all', label: 'Todas as pessoas' },
-                ...allPeopleNames.map(name => ({ value: name, label: name }))
-              ].map(option => <label key={option.value} className="flex cursor-pointer items-center gap-2 text-sm text-gray-700 dark:text-gray-100">
+            <button type="button" onClick={() => setCollectionPersonOptionsOpen(open => !open)} aria-expanded={collectionPersonOptionsOpen} className="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-left text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
+              <span className="truncate">{getCollectionMultiSelectLabel(filtersCollDraft.person, 'Todas as pessoas', 'pessoas selecionadas', collectionPersonOptions)}</span>
+              <Icons.ChevronDown size={15} className={collectionPersonOptionsOpen ? 'ml-2 shrink-0 rotate-180' : 'ml-2 shrink-0'} />
+            </button>
+            {collectionPersonOptionsOpen && <div className="absolute left-0 right-0 z-30 mt-1 max-h-52 space-y-2 overflow-y-auto rounded-lg border border-gray-200 bg-white p-2 shadow-xl dark:border-gray-600 dark:bg-gray-800">
+              {collectionPersonOptions.map(option => <label key={option.value} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-100 dark:hover:bg-gray-700">
                 <input type="checkbox" checked={(Array.isArray(filtersCollDraft.person) ? filtersCollDraft.person : [filtersCollDraft.person]).includes(option.value)} onChange={() => toggleCollectionPersonFilter(option.value)} className="h-4 w-4 rounded text-blue-600" />
                 <span>{option.label}</span>
               </label>)}
-            </div>
+            </div>}
           </div>
           <div>
             <label className="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">Status</label>
