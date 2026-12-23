@@ -2162,6 +2162,7 @@ export default function FinanceApp() {
     const [filtersExpanded, setFiltersExpanded] = useState(false);
     const [collectionMonthOptionsOpen, setCollectionMonthOptionsOpen] = useState(false);
     const [collectionPersonOptionsOpen, setCollectionPersonOptionsOpen] = useState(false);
+    const collectionPersonTypeAheadRef = useRef({ term: '', timestamp: 0 });
     const [, forceDraftRender] = useState(0);
     const filtersCollDraft = filtersCollDraftRef.current;
     const setFiltersCollDraft = (updater: any) => {
@@ -2354,6 +2355,24 @@ export default function FinanceApp() {
       { value: 'all', label: 'Todas as pessoas' },
       ...allPeopleNames.map(name => ({ value: name, label: name }))
     ];
+    const handleCollectionPersonTypeAhead = (event: any) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1 || event.key === ' ') return;
+      event.preventDefault();
+      const normalizeForPersonSearch = (value: string) => Array.from(value.normalize('NFD')).filter(character => { const code = character.codePointAt(0) || 0; return code < 768 || code > 879; }).join('').toLocaleLowerCase('pt-BR');
+      const now = Date.now();
+      const previous = collectionPersonTypeAheadRef.current;
+      let term = now - previous.timestamp < 900 ? previous.term + normalizeForPersonSearch(event.key) : normalizeForPersonSearch(event.key);
+      let matchingOption = collectionPersonOptions.find(option => normalizeForPersonSearch(option.label).startsWith(term));
+      if (!matchingOption && term.length > 1) {
+        term = normalizeForPersonSearch(event.key);
+        matchingOption = collectionPersonOptions.find(option => normalizeForPersonSearch(option.label).startsWith(term));
+      }
+      collectionPersonTypeAheadRef.current = { term, timestamp: now };
+      if (!matchingOption) return;
+      const matchingElement = Array.from(document.querySelectorAll<HTMLElement>('[data-collection-person-option]'))
+        .find(element => element.dataset.collectionPersonOption === matchingOption?.value);
+      matchingElement?.scrollIntoView({ block: 'nearest' });
+    };
     const selectedPeople = Array.isArray(filtersColl.person) ? filtersColl.person : [filtersColl.person || 'all'];
     const peopleToRender = Object.keys(debtsByPerson).filter(name => selectedPeople.includes('all') || selectedPeople.includes(name));
 
@@ -2584,8 +2603,8 @@ export default function FinanceApp() {
               <span className="truncate">{getCollectionMultiSelectLabel(filtersCollDraft.person, 'Todas as pessoas', 'pessoas selecionadas', collectionPersonOptions)}</span>
               <Icons.ChevronDown size={15} className={collectionPersonOptionsOpen ? 'ml-2 shrink-0 rotate-180' : 'ml-2 shrink-0'} />
             </button>
-            {collectionPersonOptionsOpen && <div className="absolute left-0 right-0 z-30 mt-1 max-h-52 space-y-2 overflow-y-auto rounded-lg border border-gray-200 bg-white p-2 shadow-xl dark:border-gray-600 dark:bg-gray-800">
-              {collectionPersonOptions.map(option => <label key={option.value} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-100 dark:hover:bg-gray-700">
+            {collectionPersonOptionsOpen && <div autoFocus tabIndex={0} aria-label="Opções de pessoas. Digite uma letra para ir até o primeiro nome correspondente." onKeyDown={handleCollectionPersonTypeAhead} className="absolute left-0 right-0 z-30 mt-1 max-h-52 space-y-2 overflow-y-auto rounded-lg border border-gray-200 bg-white p-2 shadow-xl outline-none dark:border-gray-600 dark:bg-gray-800">
+              {collectionPersonOptions.map(option => <label key={option.value} data-collection-person-option={option.value} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-100 dark:hover:bg-gray-700">
                 <input type="checkbox" checked={(Array.isArray(filtersCollDraft.person) ? filtersCollDraft.person : [filtersCollDraft.person]).includes(option.value)} onChange={() => toggleCollectionPersonFilter(option.value)} className="h-4 w-4 rounded text-blue-600" />
                 <span>{option.label}</span>
               </label>)}
