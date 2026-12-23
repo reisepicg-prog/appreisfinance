@@ -2263,20 +2263,6 @@ export default function FinanceApp() {
       const next = base.includes(person) ? base.filter((value: string) => value !== person) : [...base, person];
       return { ...prev, person: next };
     });
-    const getCollectionMultiSelectLabel = (selectedValue: any, allLabel: string, selectedLabel: string, options: Array<{ value: string; label: string }>) => {
-      const selected = Array.isArray(selectedValue) ? selectedValue : [selectedValue || 'all'];
-      if (!selected.length || selected.includes('all')) return allLabel;
-      if (selected.length === 1) return options.find(option => option.value === selected[0])?.label || selected[0];
-      return `${selected.length} ${selectedLabel}`;
-    };
-    const collectionMonthOptions = [
-      { value: 'all', label: 'Todos os meses' },
-      ...availableMonths.slice().reverse().map(month => { const [y, m] = month.split('-'); return { value: month, label: `${m}/${y}` }; })
-    ];
-    const collectionPersonOptions = [
-      { value: 'all', label: 'Todas as pessoas' },
-      ...allPeopleNames.map(name => ({ value: name, label: name }))
-    ];
     const filterStatus = filtersCollDraft.status;
     const setFilterStatus = (status: string) => setFiltersCollDraft(prev => ({ ...prev, status }));
     const hasCollectionFilters = (value: any) => {
@@ -2354,6 +2340,20 @@ export default function FinanceApp() {
       ...(Array.isArray(tx?.splits) ? tx.splits.map((split: any) => String(split?.name || '').trim()).filter(Boolean) : []),
       ...(tx?.type === 'expense' && (parseFloat(tx?.myAmount) || 0) > 0 ? ['Eu'] : [])
     ]))).sort((a: string, b: string) => a.localeCompare(b, 'pt-BR'));
+    const getCollectionMultiSelectLabel = (selectedValue: any, allLabel: string, selectedLabel: string, options: Array<{ value: string; label: string }>) => {
+      const selected = Array.isArray(selectedValue) ? selectedValue : [selectedValue || 'all'];
+      if (!selected.length || selected.includes('all')) return allLabel;
+      if (selected.length === 1) return options.find(option => option.value === selected[0])?.label || selected[0];
+      return `${selected.length} ${selectedLabel}`;
+    };
+    const collectionMonthOptions = [
+      { value: 'all', label: 'Todos os meses' },
+      ...availableMonths.slice().reverse().map(month => { const [y, m] = month.split('-'); return { value: month, label: `${m}/${y}` }; })
+    ];
+    const collectionPersonOptions = [
+      { value: 'all', label: 'Todas as pessoas' },
+      ...allPeopleNames.map(name => ({ value: name, label: name }))
+    ];
     const selectedPeople = Array.isArray(filtersColl.person) ? filtersColl.person : [filtersColl.person || 'all'];
     const peopleToRender = Object.keys(debtsByPerson).filter(name => selectedPeople.includes('all') || selectedPeople.includes(name));
 
