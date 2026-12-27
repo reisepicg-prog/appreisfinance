@@ -2162,6 +2162,20 @@ export default function FinanceApp() {
     const [filtersExpanded, setFiltersExpanded] = useState(false);
     const [collectionMonthOptionsOpen, setCollectionMonthOptionsOpen] = useState(false);
     const [collectionPersonOptionsOpen, setCollectionPersonOptionsOpen] = useState(false);
+    useEffect(() => {
+      if (!collectionMonthOptionsOpen) return;
+      const selectedMonths = Array.isArray(filtersCollDraftRef.current.month)
+        ? filtersCollDraftRef.current.month
+        : [filtersCollDraftRef.current.month];
+      const selectedMonth = selectedMonths.find(month => month && month !== 'all');
+      if (!selectedMonth) return;
+      const frame = window.requestAnimationFrame(() => {
+        const selectedOption = Array.from(document.querySelectorAll<HTMLElement>('[data-collection-month-option]'))
+          .find(element => element.dataset.collectionMonthOption === selectedMonth);
+        selectedOption?.scrollIntoView({ block: 'nearest' });
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }, [collectionMonthOptionsOpen]);
     const collectionPersonTypeAheadRef = useRef({ term: '', timestamp: 0 });
     const [, forceDraftRender] = useState(0);
     const filtersCollDraft = filtersCollDraftRef.current;
@@ -2591,7 +2605,7 @@ export default function FinanceApp() {
               <Icons.ChevronDown size={15} className={collectionMonthOptionsOpen ? 'ml-2 shrink-0 rotate-180' : 'ml-2 shrink-0'} />
             </button>
             {collectionMonthOptionsOpen && <div className="absolute left-0 right-0 z-30 mt-1 max-h-52 space-y-2 overflow-y-auto rounded-lg border border-gray-200 bg-white p-2 shadow-xl dark:border-gray-600 dark:bg-gray-800">
-              {collectionMonthOptions.map(option => <label key={option.value} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-100 dark:hover:bg-gray-700">
+              {collectionMonthOptions.map(option => <label key={option.value} data-collection-month-option={option.value} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-100 dark:hover:bg-gray-700">
                 <input type="checkbox" checked={(Array.isArray(filtersCollDraft.month) ? filtersCollDraft.month : [filtersCollDraft.month]).includes(option.value)} onChange={() => toggleCollectionMonthFilter(option.value)} className="h-4 w-4 rounded text-blue-600" />
                 <span>{option.label}</span>
               </label>)}
