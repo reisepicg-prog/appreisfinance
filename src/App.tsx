@@ -479,6 +479,14 @@ export default function FinanceApp() {
   const [currencyMaskEnabled, setCurrencyMaskEnabled] = useState(true);
   const [personSettlementEnabled, setPersonSettlementEnabled] = useState(false);
   const [aiAssistantEnabled, setAiAssistantEnabled] = useState(false);
+  const [planningBasis, setPlanningBasis] = useState<'purchase' | 'invoiceDue'>('purchase');
+  const [planningBudgets, setPlanningBudgets] = useState<Record<string, any>>({});
+  const [planningSelectedMonth, setPlanningSelectedMonth] = useState(() => getLocalDateInputValue().slice(0, 7));
+  const [planningCalendarYear, setPlanningCalendarYear] = useState(() => Number(getLocalDateInputValue().slice(0, 4)) || new Date().getFullYear());
+  const [planningCalendarOpen, setPlanningCalendarOpen] = useState(false);
+  const [planningDraft, setPlanningDraft] = useState<any>({ expenseLimits: {}, incomeGoals: {} });
+  const [planningSaveBusy, setPlanningSaveBusy] = useState(false);
+  const [planningMessage, setPlanningMessage] = useState('');
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
@@ -514,6 +522,16 @@ export default function FinanceApp() {
   const [invoiceExportSheetUrl, setInvoiceExportSheetUrl] = useState('');
   const [invoiceExportError, setInvoiceExportError] = useState('');
   const filtersCollDraftRef = useRef({ month: [currentMonthStr], person: ['all'], status: 'all', description: '' });
+  useEffect(() => {
+    const savedPlan = planningBudgets[planningSelectedMonth] || {};
+    const toDisplay = (value: any) => value === undefined || value === null || value === '' ? '' : formatCurrencyValueForEntry(value, currencyMaskEnabled);
+    setPlanningDraft({
+      expenseLimits: Object.fromEntries(Object.entries(savedPlan.expenseLimits || {}).map(([id, value]) => [id, toDisplay(value)])),
+      incomeGoals: Object.fromEntries(Object.entries(savedPlan.incomeGoals || {}).map(([id, value]) => [id, toDisplay(value)]))
+    });
+    setPlanningMessage('');
+  }, [planningBudgets, planningSelectedMonth, currencyMaskEnabled]);
+
   const defaultHistoryFilters = { dateBasis: 'invoice', dateMode: 'month', month: 'all', exactDate: '', type: 'all', person: 'all', methodId: 'all', unpaidOnly: true, description: '' };
   const [filtersHist, setFiltersHist] = useState(defaultHistoryFilters);
   const filtersHistDraftRef = useRef(defaultHistoryFilters);
@@ -558,6 +576,9 @@ export default function FinanceApp() {
       setCurrencyMaskEnabled(true);
       setPersonSettlementEnabled(false);
       setAiAssistantEnabled(false);
+      setPlanningBasis('purchase');
+      setPlanningBudgets({});
+      setPlanningDraft({ expenseLimits: {}, incomeGoals: {} });
       setAssistantOpen(false);
       return;
     }
@@ -566,8 +587,10 @@ export default function FinanceApp() {
       const preference = snapshot.data()?.currencyMaskEnabled;
       const settlementPreference = snapshot.data()?.personSettlementEnabled;
       const assistantPreference = snapshot.data()?.aiAssistantEnabled;
+      const savedPlanningBasis = snapshot.data()?.planningBasis;
       if (typeof preference === 'boolean') setCurrencyMaskEnabled(preference);
       if (typeof settlementPreference === 'boolean') setPersonSettlementEnabled(settlementPreference);
+      if (savedPlanningBasis === 'purchase' || savedPlanningBasis === 'invoiceDue') setPlanningBasis(savedPlanningBasis);
       setAiAssistantEnabled(assistantPreference === true);
     }, console.error);
   }, [user]);
@@ -594,6 +617,18 @@ export default function FinanceApp() {
   };
 
 
+  const savePlanningBasis = async (basis: 'purchase' | 'invoiceDue') => {
+    const previous = planningBasis;
+    setPlanningBasis(basis);
+    if (!user) return;
+    try {
+      await setDoc(doc(db, 'users', user.uid, 'settings', 'preferences'), { planningBasis: basis }, { merge: true });
+    } catch (err) {
+      console.error('Erro ao salvar período do planejamento', err);
+      setPlanningBasis(previous);
+    }
+  };
+
   const saveCurrencyMaskPreference = async (enabled: boolean) => {
     setCurrencyMaskEnabled(enabled);
     if (!user) return;
@@ -603,6 +638,18 @@ export default function FinanceApp() {
       console.error('Erro ao salvar preferência de máscara monetária', err);
     }
   };
+
+  useEffect(() => {
+    if (!user) {
+      setPlanningBudgets({});
+      return;
+    }
+    return onSnapshot(query(collection(db, 'users', user.uid, 'financialPlans')), snapshot => {
+      const plans: Record<string, any> = {};
+      snapshot.docs.forEach(planDoc => { plans[planDoc.id] = planDoc.data(); });
+      setPlanningBudgets(plans);
+    }, error => console.error('Erro ao carregar planejamento financeiro', error));
+  }, [user]);
 
   useEffect(() => {
     if (!user) { setCategories([]); return; }
@@ -5521,11 +5568,253 @@ export default function FinanceApp() {
     );
   };
 
+  const renderPlanningTab = () => {
+    const activePlanCategories = categories
+      .filter((category: any) => !category.archived && !category.parentCategoryId)
+      .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+    const expensePlanCategories = activePlanCategories.filter((category: any) => category.type === 'expense');
+    const incomePlanCategories = activePlanCategories.filter((category: any) => category.type === 'income');
+    const numberFromDraft = (value: any) => parseCurrencyToNumber(String(value ?? ''), currencyMaskEnabled);
+    const parseMoney = (value: any) => {
+      const number = Number(value);
+      return Number.isFinite(number) ? number : 0;
+    };
+    const actuals: any = { expense: {}, income: {}, otherExpense: { total: 0, paid: 0, pending: 0 }, otherIncome: { total: 0, received: 0, pending: 0 } };
+    const monthOf = (value: any) => String(value || '').slice(0, 7);
+    const resolvePlanCategory = (tx: any) => {
+      const leaf = categories.find((category: any) => category.id === tx.categoryId) ||
+        categories.find((category: any) => category.type === tx.type && category.name === (tx.category || tx.parentCategory));
+      if (leaf?.parentCategoryId) return categories.find((category: any) => category.id === leaf.parentCategoryId) || null;
+      if (tx.parentCategoryId) return categories.find((category: any) => category.id === tx.parentCategoryId) || leaf || null;
+      return leaf || categories.find((category: any) => !category.parentCategoryId && category.type === tx.type && category.name === tx.parentCategory) || null;
+    };
+    const addActual = (type: 'expense' | 'income', tx: any, month: string, amount: number, status: string, customCategory?: any) => {
+      if (month !== planningSelectedMonth || amount <= 0) return;
+      const resolvedRoot = customCategory || resolvePlanCategory(tx);
+      const rootCategory = resolvedRoot && !resolvedRoot.archived ? resolvedRoot : null;
+      const target = rootCategory ? actuals[type] : (type === 'expense' ? actuals.otherExpense : actuals.otherIncome);
+      const key = rootCategory?.id || '__other__';
+      if (rootCategory && !target[key]) target[key] = { total: 0, paid: 0, pending: 0, received: 0, children: {} };
+      const bucket = rootCategory ? target[key] : target;
+      bucket.total += amount;
+      if (type === 'expense') {
+        if (status === 'paid') bucket.paid += amount;
+        else bucket.pending += amount;
+      } else {
+        if (status === 'paid') bucket.received += amount;
+        else bucket.pending += amount;
+      }
+      const leaf = categories.find((category: any) => category.id === tx.categoryId);
+      if (rootCategory && leaf?.parentCategoryId === rootCategory.id) {
+        const childLabel = String(leaf.name || tx.subcategory || 'Subcategoria');
+        bucket.children[childLabel] = (bucket.children[childLabel] || 0) + amount;
+      }
+    };
+    const transactionsById = new Map((transactions || []).map((tx: any) => [tx.id, tx]));
+    (transactions || []).forEach((tx: any) => {
+      if (tx?.isCardPaymentEntry || (tx?.type !== 'expense' && tx?.type !== 'income')) return;
+      const type: 'expense' | 'income' = tx.type;
+      const amount = type === 'expense' ? parseMoney(tx.myAmount ?? tx.totalAmount) : parseMoney(tx.totalAmount ?? tx.myAmount);
+      if (amount <= 0) return;
+      if (type === 'expense' && planningBasis === 'invoiceDue' && tx.isCardPaidExpense && Array.isArray(tx.linkedCardTransactionIds)) {
+        const cardCharges = tx.linkedCardTransactionIds.map((id: string) => transactionsById.get(id)).filter((entry: any) => entry?.isCardPaymentEntry);
+        const sourceTotal = parseMoney(tx.totalAmount);
+        if (cardCharges.length && sourceTotal > 0) {
+          cardCharges.forEach((charge: any) => {
+            const ratio = parseMoney(charge.totalAmount) / sourceTotal;
+            const allocatedAmount = amount * ratio;
+            addActual('expense', tx, monthOf(charge.date), allocatedAmount, charge.status === 'paid' ? 'paid' : 'pending');
+          });
+          return;
+        }
+      }
+      if (type === 'income') {
+        const receivableSplits = Array.isArray(tx.splits) ? tx.splits.filter((split: any) => split?.isSaleReceivable) : [];
+        if (receivableSplits.length) {
+          receivableSplits.forEach((split: any) => {
+            const splitAmount = parseMoney(split.amount);
+            const isReceived = Boolean(split.paid || split.received);
+            addActual('income', tx, monthOf(isReceived ? (split.receivedDate || tx.paymentDate || tx.date) : tx.date), splitAmount, isReceived ? 'paid' : 'pending');
+          });
+          return;
+        }
+        const isReceived = tx.status === 'paid';
+        addActual('income', tx, monthOf(isReceived ? (tx.paymentDate || tx.date) : tx.date), amount, isReceived ? 'paid' : 'pending');
+        return;
+      }
+      const recurringDescription = String(tx.desc || '');
+      const recurringInstance = recurringDescription.includes(' (Mês ') && recurringDescription.endsWith(')');
+      const expenseDate = planningBasis === 'invoiceDue'
+        ? tx.date
+        : (recurringInstance ? tx.date : (tx.purchaseDate || tx.date));
+      addActual('expense', tx, monthOf(expenseDate), amount, tx.status === 'paid' ? 'paid' : 'pending');
+    });
+
+    const getAmountForCategory = (category: any, type: 'expense' | 'income') =>
+      numberFromDraft(type === 'expense' ? planningDraft.expenseLimits?.[category.id] : planningDraft.incomeGoals?.[category.id]);
+    const totalExpensePlan = expensePlanCategories.reduce((sum: number, category: any) => sum + getAmountForCategory(category, 'expense'), 0);
+    const totalIncomeGoal = incomePlanCategories.reduce((sum: number, category: any) => sum + getAmountForCategory(category, 'income'), 0);
+    const totalExpensesExecuted = Object.values(actuals.expense).reduce((sum: number, entry: any) => sum + entry.total, 0) + actuals.otherExpense.total;
+    const totalIncomeReceived = Object.values(actuals.income).reduce((sum: number, entry: any) => sum + entry.received, 0) + actuals.otherIncome.received;
+    const totalIncomePending = Object.values(actuals.income).reduce((sum: number, entry: any) => sum + entry.pending, 0) + actuals.otherIncome.pending;
+    const updateDraftAmount = (type: 'expense' | 'income', categoryId: string, value: string) => {
+      const key = type === 'expense' ? 'expenseLimits' : 'incomeGoals';
+      setPlanningDraft((previous: any) => ({ ...previous, [key]: { ...(previous[key] || {}), [categoryId]: formatCurrencyEntry(value, currencyMaskEnabled) } }));
+    };
+    const copyPreviousMonth = () => {
+      const previousDate = new Date(planningSelectedMonth + '-01T12:00:00');
+      previousDate.setMonth(previousDate.getMonth() - 1);
+      const previousMonthKey = `${previousDate.getFullYear()}-${String(previousDate.getMonth() + 1).padStart(2, '0')}`;
+      const previousPlan = planningBudgets[previousMonthKey];
+      if (!previousPlan) {
+        setPlanningMessage('Não há planejamento salvo no mês anterior para copiar.');
+        return;
+      }
+      const showValue = (value: any) => value === undefined || value === null || value === '' ? '' : formatCurrencyValueForEntry(value, currencyMaskEnabled);
+      setPlanningDraft({
+        expenseLimits: Object.fromEntries(Object.entries(previousPlan.expenseLimits || {}).map(([id, value]) => [id, showValue(value)])),
+        incomeGoals: Object.fromEntries(Object.entries(previousPlan.incomeGoals || {}).map(([id, value]) => [id, showValue(value)]))
+      });
+      setPlanningMessage(`Planejamento de ${String(previousDate.getMonth() + 1).padStart(2, '0')}/${previousDate.getFullYear()} copiado. Clique em Salvar planejamento para gravar.`);
+    };
+    const savePlanning = async () => {
+      if (!user || planningSaveBusy) return;
+      const cleanValues = (values: Record<string, any>) => Object.fromEntries(
+        Object.entries(values || {}).map(([id, value]) => [id, numberFromDraft(value)]).filter(([, value]) => Number(value) > 0)
+      );
+      setPlanningSaveBusy(true);
+      setPlanningMessage('');
+      try {
+        await setDoc(doc(db, 'users', user.uid, 'financialPlans', planningSelectedMonth), {
+          month: planningSelectedMonth,
+          expenseLimits: cleanValues(planningDraft.expenseLimits),
+          incomeGoals: cleanValues(planningDraft.incomeGoals),
+          updatedAt: new Date().toISOString()
+        });
+        setPlanningMessage('Planejamento salvo.');
+      } catch (error) {
+        console.error('Erro ao salvar planejamento financeiro', error);
+        setPlanningMessage('Não foi possível salvar o planejamento. Tente novamente.');
+      } finally {
+        setPlanningSaveBusy(false);
+      }
+    };
+    const progressPercent = (actual: number, planned: number) => planned > 0 ? Math.min(100, Math.max(0, actual / planned * 100)) : 0;
+    const renderPlanRows = (type: 'expense' | 'income', planCategories: any[]) => {
+      const isExpense = type === 'expense';
+      const actualMap = actuals[type];
+      return <div className="space-y-3">
+        {planCategories.map((category: any) => {
+          const planned = getAmountForCategory(category, type);
+          const entry = actualMap[category.id] || { total: 0, paid: 0, pending: 0, received: 0, children: {} };
+          const executed = isExpense ? entry.total : entry.received;
+          const progress = progressPercent(executed, planned);
+          const exceeded = isExpense && planned > 0 && executed > planned;
+          const reached = !isExpense && planned > 0 && executed >= planned;
+          const progressColor = exceeded ? 'bg-red-500' : reached ? 'bg-emerald-500' : progress >= 80 ? 'bg-amber-500' : 'bg-blue-500';
+          return <article key={category.id} className="rounded-xl border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800">
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_160px] sm:items-center">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="font-semibold text-gray-800 dark:text-gray-100">{category.name}</h4>
+                  {planned <= 0 && <span className="text-[11px] text-gray-400">Sem {isExpense ? 'teto' : 'meta'}</span>}
+                  {exceeded && <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700 dark:bg-red-900/40 dark:text-red-300">Acima do teto</span>}
+                  {reached && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">Meta atingida</span>}
+                </div>
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  {isExpense
+                    ? `Executado ${formatBRL(entry.total)} • Pago ${formatBRL(entry.paid)} • Em aberto ${formatBRL(entry.pending)}`
+                    : `Recebido ${formatBRL(entry.received)} • Pendente ${formatBRL(entry.pending)}`}
+                </p>
+                {Object.keys(entry.children || {}).length > 0 && <details className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                  <summary className="cursor-pointer font-medium text-blue-600 dark:text-blue-400">Ver detalhamento por subcategoria</summary>
+                  <div className="mt-1 space-y-1 pl-3">{Object.entries(entry.children).sort((a: any, b: any) => String(a[0]).localeCompare(String(b[0]), 'pt-BR')).map(([name, amount]: any) => <div key={name} className="flex justify-between gap-2"><span>{name}</span><span>R$ {formatBRL(amount)}</span></div>)}</div>
+                </details>}
+                {planned > 0 && <div className="mt-2 h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-700"><div className={`h-full rounded-full transition-all ${progressColor}`} style={{ width: `${progress}%` }} /></div>}
+              </div>
+              <label className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                {isExpense ? 'Teto mensal (R$)' : 'Meta mensal (R$)'}
+                <input type="text" inputMode="decimal" value={type === 'expense' ? (planningDraft.expenseLimits?.[category.id] || '') : (planningDraft.incomeGoals?.[category.id] || '')} onChange={event => updateDraftAmount(type, category.id, event.target.value)} placeholder="R$ 0,00" className="mt-1 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100" />
+              </label>
+            </div>
+          </article>;
+        })}
+        {isExpense && actuals.otherExpense.total > 0 && <article className="rounded-xl border border-dashed border-gray-300 p-3 text-sm dark:border-gray-600"><strong className="text-gray-700 dark:text-gray-200">Categorias arquivadas ou sem categoria</strong><p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Executado R$ {formatBRL(actuals.otherExpense.total)} • Pago R$ {formatBRL(actuals.otherExpense.paid)} • Em aberto R$ {formatBRL(actuals.otherExpense.pending)}</p></article>}
+        {!isExpense && actuals.otherIncome.total > 0 && <article className="rounded-xl border border-dashed border-gray-300 p-3 text-sm dark:border-gray-600"><strong className="text-gray-700 dark:text-gray-200">Categorias arquivadas ou sem categoria</strong><p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Recebido R$ {formatBRL(actuals.otherIncome.received)} • Pendente R$ {formatBRL(actuals.otherIncome.pending)}</p></article>}
+      </div>;
+    };
+
+    const planningMonthLabel = new Date(`${planningSelectedMonth}-01T12:00:00`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+    const planningMonthNames = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
+    return <div className="animate-fadeIn space-y-5 pb-8">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">Planejamento Financeiro</h2><p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Compare metas e tetos com os lançamentos do mês.</p></div>
+        <div className="max-w-xl">
+          <button type="button" onClick={() => { setPlanningCalendarYear(Number(planningSelectedMonth.slice(0, 4)) || new Date().getFullYear()); setPlanningCalendarOpen(open => !open); }} aria-expanded={planningCalendarOpen} className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold capitalize text-gray-700 shadow-sm hover:border-blue-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">
+            <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Mês de Referência:</span>
+            <span>{planningMonthLabel}</span>
+            <Icons.ChevronDown size={16} className={planningCalendarOpen ? 'rotate-180 transition-transform' : 'transition-transform'} />
+          </button>
+          {planningCalendarOpen && <div className="mt-2 rounded-xl border border-gray-200 bg-white p-3 shadow-sm dark:border-gray-700 dark:bg-gray-800">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-sm font-medium text-gray-600 dark:text-gray-300">Escolher mês</span>
+              <div className="flex items-center gap-3">
+                <button type="button" aria-label="Ano anterior" onClick={() => setPlanningCalendarYear(year => year - 1)} className="rounded-lg px-2 py-1 font-bold text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700">‹</button>
+                <span className="min-w-12 text-center font-bold text-gray-800 dark:text-gray-100">{planningCalendarYear}</span>
+                <button type="button" aria-label="Próximo ano" onClick={() => setPlanningCalendarYear(year => year + 1)} className="rounded-lg px-2 py-1 font-bold text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700">›</button>
+              </div>
+            </div>
+            <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+              {planningMonthNames.map((name, index) => {
+                const monthValue = `${planningCalendarYear}-${String(index + 1).padStart(2, '0')}`;
+                const active = planningSelectedMonth === monthValue;
+                return <button key={monthValue} type="button" onClick={() => { setPlanningSelectedMonth(monthValue); setPlanningCalendarOpen(false); }} className={`rounded-lg px-2 py-2 text-xs font-bold transition-colors ${active ? 'bg-blue-600 text-white shadow' : 'bg-gray-50 text-gray-600 hover:bg-blue-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'}`}>{name}</button>;
+              })}
+            </div>
+          </div>}
+        </div>
+      </div>
+      <p className="text-xs text-gray-500 dark:text-gray-400">Despesas agrupadas por: {planningBasis === 'invoiceDue' ? 'vencimento da fatura do cartão' : 'mês da compra/lançamento'}.</p>
+
+      <div className="grid gap-3 md:grid-cols-3">
+        <article className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-900 dark:bg-emerald-900/20">
+          <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">Receitas</p><p className="mt-1 text-lg font-bold text-gray-800 dark:text-gray-100">Meta R$ {formatBRL(totalIncomeGoal)}</p><p className="text-xs text-gray-600 dark:text-gray-300">Recebido R$ {formatBRL(totalIncomeReceived)} • Pendente R$ {formatBRL(totalIncomePending)}</p>
+        </article>
+        <article className="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900 dark:bg-red-900/20">
+          <p className="text-xs font-semibold text-red-700 dark:text-red-300">Despesas</p><p className="mt-1 text-lg font-bold text-gray-800 dark:text-gray-100">Teto R$ {formatBRL(totalExpensePlan)}</p><p className="text-xs text-gray-600 dark:text-gray-300">Executado R$ {formatBRL(totalExpensesExecuted)} • Restante {totalExpensePlan - totalExpensesExecuted < 0 ? '−' : ''}R$ {formatBRL(Math.abs(totalExpensePlan - totalExpensesExecuted))}</p>
+        </article>
+        <article className="rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-900 dark:bg-blue-900/20">
+          <p className="text-xs font-semibold text-blue-700 dark:text-blue-300">Saldo planejado</p><p className="mt-1 text-lg font-bold text-gray-800 dark:text-gray-100">R$ {formatBRL(totalIncomeGoal - totalExpensePlan)}</p><p className="text-xs text-gray-600 dark:text-gray-300">Saldo realizado: R$ {formatBRL(totalIncomeReceived - totalExpensesExecuted)}</p>
+        </article>
+      </div>
+
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" onClick={copyPreviousMonth} className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">Copiar mês anterior</button>
+        <button type="button" onClick={savePlanning} disabled={!user || planningSaveBusy} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">{planningSaveBusy ? 'Salvando...' : 'Salvar planejamento'}</button>
+      </div>
+      {planningMessage && <p role="status" className="text-right text-xs text-gray-600 dark:text-gray-300">{planningMessage}</p>}
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <section className="rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900/30">
+          <div className="mb-3"><h3 className="text-lg font-bold text-gray-800 dark:text-gray-100">Tetos de despesas</h3><p className="text-xs text-gray-500 dark:text-gray-400">O executado considera somente a sua parte nas despesas divididas.</p></div>
+          {renderPlanRows('expense', expensePlanCategories)}
+        </section>
+        <section className="rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900/30">
+          <div className="mb-3"><h3 className="text-lg font-bold text-gray-800 dark:text-gray-100">Metas de receitas</h3><p className="text-xs text-gray-500 dark:text-gray-400">Recebido e pendente aparecem separados por categoria.</p></div>
+          {renderPlanRows('income', incomePlanCategories)}
+        </section>
+      </div>
+    </div>;
+  };
+
   const MoreTab = () => (
     <div className="animate-fadeIn pb-8 max-w-2xl mx-auto">
       <h2 className="mb-2 text-2xl font-bold text-gray-800 dark:text-gray-100">Mais</h2>
       <p className="mb-5 text-sm text-gray-500 dark:text-gray-400">Acesse outras rotinas do sistema.</p>
       <div className="grid gap-3 sm:grid-cols-2">
+        <button type="button" onClick={() => setActiveTab('planning')} className="flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-colors hover:border-blue-300 hover:bg-blue-50 dark:border-gray-700 dark:bg-gray-800 dark:hover:bg-gray-700">
+          <span className="rounded-lg bg-amber-100 p-3 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"><Icons.TrendingUp size={22} /></span><span><strong className="block text-sm text-gray-800 dark:text-gray-100">Planejamento Financeiro</strong><span className="text-xs text-gray-500 dark:text-gray-400">Metas de receita e tetos de despesas</span></span>
+        </button>
         <button type="button" onClick={() => setActiveTab('investments')} className="flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-colors hover:border-blue-300 hover:bg-blue-50 dark:border-gray-700 dark:bg-gray-800 dark:hover:bg-gray-700">
           <span className="rounded-lg bg-blue-100 p-3 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"><Icons.TrendingUp size={22} /></span><span><strong className="block text-sm text-gray-800 dark:text-gray-100">Ativos</strong><span className="text-xs text-gray-500 dark:text-gray-400">Carteira e proventos</span></span>
         </button>
@@ -5666,6 +5955,21 @@ export default function FinanceApp() {
           </div>
 
           <div className="bg-white dark:bg-gray-800 p-6 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
+            <h3 className="text-lg font-bold text-gray-800 dark:text-gray-100 mb-3">Período do Planejamento</h3>
+            <div className="space-y-3">
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-gray-200 p-3 dark:border-gray-700">
+                <input type="radio" name="planning-basis" checked={planningBasis === 'purchase'} onChange={() => savePlanningBasis('purchase')} className="mt-1 h-4 w-4 text-blue-600" />
+                <span><strong className="block text-sm text-gray-800 dark:text-gray-100">Mês da compra/lançamento</strong><span className="text-xs text-gray-500 dark:text-gray-400">Parcelas da compra entram no mês em que a compra foi feita.</span></span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-gray-200 p-3 dark:border-gray-700">
+                <input type="radio" name="planning-basis" checked={planningBasis === 'invoiceDue'} onChange={() => savePlanningBasis('invoiceDue')} className="mt-1 h-4 w-4 text-blue-600" />
+                <span><strong className="block text-sm text-gray-800 dark:text-gray-100">Mês do vencimento da fatura</strong><span className="text-xs text-gray-500 dark:text-gray-400">Compras no cartão entram no mês da fatura; Pix, boleto e débito seguem o mês do lançamento.</span></span>
+              </label>
+            </div>
+            <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">A preferência fica salva na sua conta e define como as despesas são distribuídas no Planejamento Financeiro.</p>
+          </div>
+
+          <div className="bg-white dark:bg-gray-800 p-6 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
             <h3 className="mb-2 text-lg font-bold text-gray-800 dark:text-gray-100">Assistente financeiro com IA</h3>
             <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-gray-200 p-3 dark:border-gray-700">
               <input type="checkbox" checked={aiAssistantEnabled} onChange={event => saveAiAssistantPreference(event.target.checked)} className="mt-1 h-4 w-4 rounded text-blue-600" />
@@ -5765,6 +6069,7 @@ export default function FinanceApp() {
         {activeTab === 'history' && <History />}
         {activeTab === 'settings' && <SettingsTab />}
         {activeTab === 'categories' && <CategoriesTab />}
+        {activeTab === 'planning' && renderPlanningTab()}
         {activeTab === 'more' && <MoreTab />}
       </main>
 
