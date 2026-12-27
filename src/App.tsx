@@ -482,6 +482,8 @@ export default function FinanceApp() {
   const [planningBasis, setPlanningBasis] = useState<'purchase' | 'invoiceDue'>('purchase');
   const [planningBudgets, setPlanningBudgets] = useState<Record<string, any>>({});
   const [planningSelectedMonth, setPlanningSelectedMonth] = useState(() => getLocalDateInputValue().slice(0, 7));
+  const [planningCalendarYear, setPlanningCalendarYear] = useState(() => Number(getLocalDateInputValue().slice(0, 4)) || new Date().getFullYear());
+  const [planningCalendarOpen, setPlanningCalendarOpen] = useState(false);
   const [planningDraft, setPlanningDraft] = useState<any>({ expenseLimits: {}, incomeGoals: {} });
   const [planningSaveBusy, setPlanningSaveBusy] = useState(false);
   const [planningMessage, setPlanningMessage] = useState('');
@@ -5742,23 +5744,37 @@ export default function FinanceApp() {
       </div>;
     };
 
+    const planningMonthLabel = new Date(`${planningSelectedMonth}-01T12:00:00`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+    const planningMonthNames = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
     return <div className="animate-fadeIn space-y-5 pb-8">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div><h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">Planejamento Financeiro</h2><p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Compare metas e tetos com os lançamentos do mês.</p></div>
-        <label className="text-xs font-semibold text-gray-600 dark:text-gray-300">Mês
-          <input type="month" value={planningSelectedMonth} onChange={event => setPlanningSelectedMonth(event.target.value)} className="mt-1 block rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" />
-        </label>
+        <div className="max-w-xl">
+          <button type="button" onClick={() => { setPlanningCalendarYear(Number(planningSelectedMonth.slice(0, 4)) || new Date().getFullYear()); setPlanningCalendarOpen(open => !open); }} aria-expanded={planningCalendarOpen} className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold capitalize text-gray-700 shadow-sm hover:border-blue-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">
+            <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Mês de Referência:</span>
+            <span>{planningMonthLabel}</span>
+            <Icons.ChevronDown size={16} className={planningCalendarOpen ? 'rotate-180 transition-transform' : 'transition-transform'} />
+          </button>
+          {planningCalendarOpen && <div className="mt-2 rounded-xl border border-gray-200 bg-white p-3 shadow-sm dark:border-gray-700 dark:bg-gray-800">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-sm font-medium text-gray-600 dark:text-gray-300">Escolher mês</span>
+              <div className="flex items-center gap-3">
+                <button type="button" aria-label="Ano anterior" onClick={() => setPlanningCalendarYear(year => year - 1)} className="rounded-lg px-2 py-1 font-bold text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700">‹</button>
+                <span className="min-w-12 text-center font-bold text-gray-800 dark:text-gray-100">{planningCalendarYear}</span>
+                <button type="button" aria-label="Próximo ano" onClick={() => setPlanningCalendarYear(year => year + 1)} className="rounded-lg px-2 py-1 font-bold text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700">›</button>
+              </div>
+            </div>
+            <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+              {planningMonthNames.map((name, index) => {
+                const monthValue = `${planningCalendarYear}-${String(index + 1).padStart(2, '0')}`;
+                const active = planningSelectedMonth === monthValue;
+                return <button key={monthValue} type="button" onClick={() => { setPlanningSelectedMonth(monthValue); setPlanningCalendarOpen(false); }} className={`rounded-lg px-2 py-2 text-xs font-bold transition-colors ${active ? 'bg-blue-600 text-white shadow' : 'bg-gray-50 text-gray-600 hover:bg-blue-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'}`}>{name}</button>;
+              })}
+            </div>
+          </div>}
+        </div>
       </div>
-
-      <section className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
-        <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300">Como considerar as despesas no mês
-          <select value={planningBasis} onChange={event => savePlanningBasis(event.target.value as 'purchase' | 'invoiceDue')} className="mt-1 block w-full max-w-lg rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100">
-            <option value="purchase">Mês da compra/lançamento</option>
-            <option value="invoiceDue">Mês do vencimento da fatura do cartão</option>
-          </select>
-        </label>
-        <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">{planningBasis === 'invoiceDue' ? 'Compras no cartão entram no mês da fatura; despesas de Pix, boleto e débito seguem o mês do lançamento.' : 'As despesas entram no mês da compra. Parcelas são somadas no mês em que a compra foi feita.'}</p>
-      </section>
+      <p className="text-xs text-gray-500 dark:text-gray-400">Despesas agrupadas por: {planningBasis === 'invoiceDue' ? 'vencimento da fatura do cartão' : 'mês da compra/lançamento'}.</p>
 
       <div className="grid gap-3 md:grid-cols-3">
         <article className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-900 dark:bg-emerald-900/20">
@@ -5936,6 +5952,21 @@ export default function FinanceApp() {
               </label>
             </div>
             <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">A preferência fica salva na sua conta e vale para os campos monetários de lançamentos, contas, cartões e ativos.</p>
+          </div>
+
+          <div className="bg-white dark:bg-gray-800 p-6 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
+            <h3 className="text-lg font-bold text-gray-800 dark:text-gray-100 mb-3">Período do Planejamento</h3>
+            <div className="space-y-3">
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-gray-200 p-3 dark:border-gray-700">
+                <input type="radio" name="planning-basis" checked={planningBasis === 'purchase'} onChange={() => savePlanningBasis('purchase')} className="mt-1 h-4 w-4 text-blue-600" />
+                <span><strong className="block text-sm text-gray-800 dark:text-gray-100">Mês da compra/lançamento</strong><span className="text-xs text-gray-500 dark:text-gray-400">Parcelas da compra entram no mês em que a compra foi feita.</span></span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-gray-200 p-3 dark:border-gray-700">
+                <input type="radio" name="planning-basis" checked={planningBasis === 'invoiceDue'} onChange={() => savePlanningBasis('invoiceDue')} className="mt-1 h-4 w-4 text-blue-600" />
+                <span><strong className="block text-sm text-gray-800 dark:text-gray-100">Mês do vencimento da fatura</strong><span className="text-xs text-gray-500 dark:text-gray-400">Compras no cartão entram no mês da fatura; Pix, boleto e débito seguem o mês do lançamento.</span></span>
+              </label>
+            </div>
+            <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">A preferência fica salva na sua conta e define como as despesas são distribuídas no Planejamento Financeiro.</p>
           </div>
 
           <div className="bg-white dark:bg-gray-800 p-6 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
